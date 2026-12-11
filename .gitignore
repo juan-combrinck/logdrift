@@ -1,0 +1,34 @@
+# build output
+target/
+target-*/
+*.exe
+*.pdb
+
+# secrets and per-install files: never commit these
+*.key
+*.pem
+*.enc
+*.pw
+update.pw
+keys.txt
+installed.csv
+agent.toml
+vt.key
+**/signer/keys/*.key
+
+# runtime data
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.jsonl
+backups/
+files/
+bookmarks*.json
+settings.json
+alive.txt
+lock.sddl
+commands-done.txt
+
+# exports from a real deployment (contain real names and command lines)
+logdrift-export-*.json

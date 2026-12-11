@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LogDrift — sign in</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0b0b;color:#efefef;font:14px system-ui,"Segoe UI",sans-serif}
+main{width:min(340px,90vw);background:#191919;border:1px solid #303030;border-radius:8px;padding:22px}
+form{display:grid;gap:10px}
+h1{font-size:18px;margin:0 0 12px}
+input,button{font:inherit;padding:9px 10px;border-radius:5px;border:1px solid #383838;background:#222;color:#efefef}
+button{background:#338ced;border-color:#338ced;color:#fff;cursor:pointer}
+button.plain{background:#222;border-color:#383838;color:#efefef}
+button.link{background:none;border:0;color:#6fb0f5;padding:4px;justify-self:start}
+.or{text-align:center;color:#888;margin:14px 0}
+#m{color:#f18a59;min-height:18px;margin:12px 0 0}
+p.note{color:#aaa;margin:0;font-size:12.5px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>LogDrift</h1>
+
+  <section id="signin">
+    <form id="finger"><button id="finger-button">Sign in with fingerprint</button></form>
+    <div class="or">or</div>
+    <form id="password">
+      <input id="n" placeholder="Name" autocomplete="username" required>
+      <input id="p" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button class="plain">Sign in with password</button>
+      <button type="button" class="link" id="to-recover">Forgot password or locked out?</button>
+    </form>
+  </section>
+
+  <section id="recover" hidden>
+    <form id="code-form">
+      <p class="note">Enter your name and the 6-digit code from your authenticator app. You will then choose a new password.</p>
+      <input id="rn" placeholder="Name" autocomplete="username" required>
+      <input id="rc" placeholder="6-digit code" inputmode="numeric" maxlength="7" autocomplete="one-time-code" required>
+      <button>Continue</button>
+      <button type="button" class="link" id="to-signin">Back</button>
+    </form>
+  </section>
+
+  <section id="change" hidden>
+    <form id="change-form">
+      <p class="note">Choose a new password to finish. At least 8 characters.</p>
+      <input id="c1" type="password" placeholder="New password" autocomplete="new-password" minlength="8" required>
+      <input id="c2" type="password" placeholder="Same password again" autocomplete="new-password" minlength="8" required>
+      <button>Save password and sign in</button>
+    </form>
+  </section>
+
+  <p id="m"></p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const say = (text) => $('m').textContent = text || '';
+const show = (part) => { for(const id of ['signin','recover','change']) $(id).hidden = id !== part; say(''); };
+const post = async (path, body) => (await fetch(path, {method:'POST', body: JSON.stringify(body)})).json();
+const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
+const text = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const enter = () => location.replace('/');
+const guard = (work) => async (event) => {
+  event.preventDefault();
+  say('');
+  try { await work(); } catch { say('Could not reach the server.'); }
+};
+
+async function fingerprint(){
+  if(location.hostname !== 'logdrift.local' || !window.PublicKeyCredential){
+    say('Fingerprint sign-in only works at https://logdrift.local:8443 on a computer set up for it.');
+    return;
+  }
+  const start = await (await fetch('/api/challenge')).json();
+  let found;
+  try {
+    found = await navigator.credentials.get({publicKey: {challenge: bytes(start.challenge), rpId: start.site, userVerification: 'required', timeout: 60000}});
+  } catch { say('No fingerprint was read. Press the button to try again, or use your password.'); return; }
+  const r = await post('/api/login-fingerprint', {id: found.id, clientData: text(found.response.clientDataJSON),
+    authData: text(found.response.authenticatorData), signature: text(found.response.signature)});
+  if(r.ok) enter(); else say(r.error);
+}
+$('finger').onsubmit = guard(fingerprint);
+
+$('password').onsubmit = guard(async () => {
+  const r = await post('/api/login', {name: $('n').value, password: $('p').value});
+  if(r.ok){ enter(); return; }
+  if(r.locked){ $('rn').value = $('n').value; show('recover'); }
+  say(r.error);
+});
+$('to-recover').onclick = () => { $('rn').value = $('n').value; show('recover'); };
+$('to-signin').onclick = () => show('signin');
+
+$('code-form').onsubmit = guard(async () => {
+  const r = await post('/api/recover', {name: $('rn').value, code: $('rc').value});
+  if(r.ok) show('change'); else say(r.error);
+});
+
+$('change-form').onsubmit = guard(async () => {
+  if($('c1').value !== $('c2').value){ say('The two passwords differ.'); return; }
+  const r = await post('/api/change-password', {password: $('c1').value});
+  if(r.ok) enter(); else say(r.error);
+});
+
+/* a recovery that was not finished carries on here */
+fetch('/api/session').then(r => r.json()).then(s => {
+  if(s.change) show('change');
+  else if(location.hostname === 'logdrift.local' && !sessionStorage.getItem('signedOut')) fingerprint().catch(() => {});
+}).catch(() => {});
+</script>
+</body>
+</html>

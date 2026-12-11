@@ -1,0 +1,2398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LogDrift — SIEM</title>
+<style>
+:root{
+  color-scheme: dark;
+  --surface-1:#191919; --surface-2:#0b0b0b; --surface-3:#222222; --surface-4:#262626;
+  --text-primary:#efefef; --text-secondary:#9c9c9c;
+  --gridline:#303030; --baseline:#474747; --border:rgba(255,255,255,0.10);
+  --series-1:#338ced; --series-1-100:#1757ac;
+  --good:#0aac23; --warning:#fbb315; --serious:#f18a59; --critical:#eb6263; --info:#338ced;
+  --success-text:#53c556;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface-2);color:var(--text-primary);font-size:13px}
+a{color:var(--series-1);text-decoration:none}
+button{font-family:inherit;font-size:12.5px;cursor:pointer}
+input,select{font-family:inherit;font-size:12.5px;background:var(--surface-3);color:var(--text-primary);
+  border:1px solid var(--border);border-radius:4px;padding:5px 8px}
+
+/* ---- shell ---- */
+.shell{display:grid;grid-template-columns:220px 1fr;grid-template-rows:48px 1fr;height:100vh}
+.topbar{grid-column:1/3;display:flex;align-items:center;gap:10px;padding:0 16px;
+  background:var(--surface-1);border-bottom:1px solid var(--border)}
+.topbar .brand{font-weight:600;font-size:14px}
+.topbar .brand .dim{color:var(--text-secondary);font-weight:400;margin-left:6px}
+.topbar .spacer{flex:1}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px}
+.dot.up{background:var(--good)}
+.nav{background:var(--surface-1);border-right:1px solid var(--border);padding:10px 0;overflow-y:auto}
+.nav a{display:flex;align-items:center;gap:10px;padding:9px 16px;color:var(--text-secondary);
+  border-left:2px solid transparent;font-size:13px}
+.nav a svg{width:16px;height:16px;flex:none;opacity:.85}
+.nav a.active{color:var(--text-primary);background:var(--surface-3);border-left-color:var(--series-1)}
+.nav a:hover{color:var(--text-primary)}
+.nav .section{color:var(--text-secondary);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;
+  padding:14px 16px 6px}
+main{overflow-y:auto;overflow-x:auto;padding:20px 24px}
+table{min-width:640px}
+h1{font-size:17px;margin:0 0 4px}
+.sub{color:var(--text-secondary);margin:0 0 18px;font-size:12.5px}
+.hidden{display:none !important}
+
+/* ---- stat tiles ---- */
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:14px 16px}
+.tile .label{color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}
+.tile .value{font-size:26px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+.tile .value.alert{color:var(--serious)}
+
+/* ---- panel / chart ---- */
+.panel{background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:20px}
+.panel h2{font-size:12.5px;color:var(--text-secondary);font-weight:600;text-transform:uppercase;
+  letter-spacing:.04em;margin:0 0 12px}
+.chart-wrap{position:relative}
+.chart-tooltip{position:absolute;background:var(--surface-4);border:1px solid var(--border);border-radius:6px;
+  padding:6px 10px;font-size:12px;pointer-events:none;display:none;white-space:nowrap;transform:translate(-50%,-110%)}
+.chart-tooltip .t1{color:var(--text-secondary)}
+.chart-tooltip .t2{font-weight:600;font-variant-numeric:tabular-nums}
+
+/* ---- toolbar / filters ---- */
+.toolbar{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center}
+.toolbar input[type=search]{width:220px}
+.chips{display:flex;gap:6px}
+.chip{border:1px solid var(--border);border-radius:14px;padding:4px 11px;color:var(--text-secondary);background:transparent}
+.chip.active{color:var(--text-primary);border-color:var(--series-1);background:rgba(51,140,237,.12)}
+
+/* ---- tables ---- */
+table{width:100%;border-collapse:collapse}
+th{text-align:left;color:var(--text-secondary);font-weight:600;font-size:11.5px;text-transform:uppercase;
+  letter-spacing:.03em;padding:8px 10px;border-bottom:1px solid var(--border)}
+td{padding:9px 10px;border-bottom:1px solid var(--gridline);font-size:12.5px;vertical-align:top}
+tr.row:hover td{background:var(--surface-3)}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--text-secondary)}
+.muted{color:var(--text-secondary)}
+.ts{font-variant-numeric:tabular-nums;color:var(--text-secondary);white-space:nowrap}
+
+/* ---- severity / status badges (icon + label, never color alone) ---- */
+.sev{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.sev svg{width:13px;height:13px;flex:none}
+.sev.info{color:var(--text-secondary)} .sev.low{color:var(--info)} .sev.medium{color:var(--warning)} .sev.high{color:var(--serious)} .sev.critical{color:var(--critical)}
+.status-pill{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:12px;font-size:11.5px;font-weight:600}
+.status-pill.open{background:rgba(241,138,89,.15);color:var(--serious)}
+.status-pill.closed{background:rgba(10,172,35,.15);color:var(--good)}
+.live-dot{width:7px;height:7px;border-radius:50%;background:var(--good);display:inline-block}
+.live-dot.stale{background:var(--text-secondary)}
+
+button.btn{background:var(--surface-3);color:var(--text-primary);border:1px solid var(--border);
+  border-radius:5px;padding:5px 11px}
+button.btn:hover{background:var(--surface-4)}
+button.btn.primary{background:var(--series-1);border-color:var(--series-1);color:#fff}
+
+details.raw summary{cursor:pointer;color:var(--series-1);font-size:12px}
+details.raw pre{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;
+  padding:8px;margin-top:6px;font-size:11.5px;overflow-x:auto}
+
+.empty{color:var(--text-secondary);padding:24px;text-align:center}
+.legend-note{color:var(--text-secondary);font-size:11.5px;margin-top:8px}
+.banner{background:rgba(251,179,21,.1);border:1px solid rgba(251,179,21,.35);color:var(--warning);
+  border-radius:6px;padding:10px 14px;font-size:12.5px;margin-bottom:16px}
+tr.click{cursor:pointer}
+input.wide{flex:1;min-width:260px}
+.note{padding:6px 0;border-bottom:1px solid var(--gridline)}
+.ioc{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:5px 0}
+.panel{overflow-x:auto}
+td pre{white-space:pre-wrap;word-break:break-all;max-width:70vw}
+.nick{color:var(--text-secondary);margin-left:8px;font-weight:400}
+.edit{background:none;border:0;color:var(--text-secondary);opacity:.55;margin-left:6px;padding:0 4px}
+.edit:hover{opacity:1;color:var(--text-primary)}
+.menu{position:fixed;z-index:50;min-width:210px;background:var(--surface-4);border:1px solid var(--border);border-radius:7px;padding:5px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.menu .head{color:var(--text-secondary);font-size:11.5px;padding:4px 9px 6px;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text-primary);padding:6px 9px;border-radius:4px}
+.menu button:hover,.menu button:focus{background:var(--series-1);color:#fff;outline:0}
+.count{display:inline-block;min-width:26px;text-align:center;border-radius:10px;padding:0 7px;background:var(--surface-4);font-weight:600}
+.split{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:0 16px;align-items:start}
+.queue{position:sticky;top:0;max-height:calc(100vh - 90px);display:flex;flex-direction:column;gap:8px;padding:10px}
+.queue .chips{display:flex;flex-wrap:wrap;gap:6px}
+#inc-list{overflow-y:auto}
+.ticket-row{display:grid;grid-template-columns:70px 1fr;gap:10px;padding:10px 8px;border-bottom:1px solid var(--gridline);border-left:3px solid transparent;color:inherit;text-decoration:none}
+.ticket-row .side{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.ticket-row.selected{background:var(--surface-3);border-left-color:var(--series-1)}
+.summary{font-size:15px;margin:0 0 14px}
+a.btn{display:inline-block;text-decoration:none;color:var(--text-primary);background:var(--surface-3);border:1px solid var(--border);border-radius:5px;padding:5px 12px;margin-right:4px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:0 16px}
+.cards h3{margin:0 0 4px;font-size:15px}
+.cards textarea{width:100%;background:var(--surface-3);color:var(--text-primary);border:1px solid var(--border);border-radius:4px;padding:8px;font:inherit}
+.cards input.wide{width:100%}
+.ioc .kind{width:70px;color:var(--text-secondary);text-transform:uppercase;font-size:11.5px}
+.head-row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.event summary{display:grid;grid-template-columns:70px 110px minmax(0,1fr);gap:10px;padding:5px 0;cursor:pointer;list-style:none;align-items:center}
+.event .tag{background:var(--surface-3);border-radius:4px;padding:1px 6px;font:11.5px ui-monospace,Consolas,monospace}
+.event .line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:12px ui-monospace,Consolas,monospace}
+.event pre{white-space:pre-wrap;word-break:break-all}
+.event.problem summary{grid-template-columns:90px 50px minmax(0,1fr)}
+@media (max-width:900px){.split{grid-template-columns:1fr}.queue{position:static;max-height:300px}}
+.facts{display:grid;grid-template-columns:150px 1fr;gap:6px 14px}
+.facts dt{color:var(--text-secondary)} .facts dd{margin:0;word-break:break-word}
+.panel table{min-width:520px}
+.bar{height:18px;border-radius:9px;background:var(--surface-3);overflow:hidden;margin:8px 0}
+.bar>div{height:100%;background:var(--series-1);min-width:3px}
+.btn.danger{background:#c0392b;border-color:#c0392b;color:#fff;font-weight:700}
+.btn.warn{background:#b7791f;border-color:#b7791f;color:#fff;font-weight:700}
+.btn.neon{background:transparent;border:1.5px solid #ff2d4d;color:#ff2d4d;font-weight:700;
+  box-shadow:0 0 6px rgba(255,45,77,.55),inset 0 0 8px rgba(255,45,77,.12);text-shadow:0 0 6px rgba(255,45,77,.75)}
+.btn.neon:hover{background:rgba(255,45,77,.12)}
+button.btn:disabled{opacity:.35;cursor:not-allowed;box-shadow:none;text-shadow:none}
+.host-actions{margin-left:auto;display:flex;gap:8px}
+.host-head + .panel{margin-top:12px}
+button.btn.danger{background:#c0392b;border-color:#c0392b;color:#fff}
+button.btn.warn{background:#b7791f;border-color:#b7791f;color:#fff}
+.pill.isolated{background:#c0392b;color:#fff;font-weight:700}
+.screen{background:#050505;border:1px solid var(--border);border-radius:6px;padding:12px;min-height:260px;max-height:55vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 ui-monospace,Consolas,monospace;margin:0}
+.screen .in{color:#6fd08c;font-weight:600}
+.prompt{display:flex;gap:8px;align-items:center;margin-top:8px}
+.prompt input{flex:1;background:#050505;color:var(--text-primary);border:1px solid var(--border);border-radius:5px;padding:9px 10px}
+.tree{font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.7;overflow-x:auto;white-space:nowrap}
+.tree ul{list-style:none;margin:0;padding-left:30px;border-left:1px dashed var(--gridline)}
+.tree>ul{border:0;padding-left:0}
+.tree .cmd{color:var(--text-secondary);margin-left:10px}
+.tree .dim{color:var(--text-secondary);opacity:.65;margin-left:10px}
+.tree b{color:var(--text-primary)}
+.tree.clicky li[data-ev]:not([data-ev=""])>span{cursor:pointer}
+.tree li.sel>span{background:rgba(51,140,237,.18)}
+.tree .hit>span b{color:var(--serious)}
+.host-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pill{display:inline-block;background:var(--surface-3);border-radius:12px;padding:2px 10px;margin-right:6px;font-size:12px;color:var(--text-secondary)}
+.pill.online{background:#17b26a;color:#04170d;font-weight:700;border-radius:5px}
+.pill.offline{background:var(--surface-3);font-weight:700;border-radius:5px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.tabs button{background:transparent;border:0;border-bottom:2px solid transparent;color:var(--text-secondary);padding:8px 16px;cursor:pointer;font:inherit}
+.tabs button.active{color:var(--text-primary);border-bottom-color:var(--series-1)}
+.tree .hit>span{color:var(--serious);font-weight:600}
+tr.f-high td:first-child{box-shadow:inset 3px 0 var(--serious)}
+tr.f-medium td:first-child{box-shadow:inset 3px 0 var(--warning)}
+tr.f-low td:first-child{box-shadow:inset 3px 0 var(--info)}
+details.fold>summary{cursor:pointer;color:var(--text-secondary);font-weight:600;text-transform:uppercase;font-size:12.5px;letter-spacing:.04em}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="brand">LogDrift <span class="dim">— SIEM</span></div>
+    <div class="spacer"></div>
+    <span id="connDot" class="dot up"></span><span id="connText" class="muted">connected</span>
+  </div>
+  <nav class="nav" id="nav">
+    <div class="section">Monitor</div>
+    <a href="#overview" data-page="overview">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 12l3-5 3 3 4-7 4 4"/></svg>
+      Overview</a>
+    <a href="#incidents" data-page="incidents">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1l7 13H1L8 1z"/><path d="M8 6v4M8 12h.01"/></svg>
+      Incidents</a>
+    <a href="#logs" data-page="logs">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 2h12v12H2z"/><path d="M4.5 5.5h7M4.5 8h7M4.5 10.5h4"/></svg>
+      Logs</a>
+    <a href="#lookup" data-page="lookup">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      Threat lookup</a>
+    <a href="#baseline" data-page="baseline">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 13h14M3 13V8M6.5 13V4M10 13V9M13.5 13V6"/></svg>
+      Baseline</a>
+    <div class="section">Assets</div>
+    <a href="#entities" data-page="entities">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="8" rx="1"/><path d="M5 13h6M8 10v3"/></svg>
+      Entities</a>
+    <a href="#agents" data-page="agents">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5" r="2.3"/><path d="M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5"/></svg>
+      Agents</a>
+    <div class="section">Configuration</div>
+    <a href="#updates" data-page="updates">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3"/></svg>
+      Agent updates</a>
+    <a href="#storage" data-page="storage">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="3.5" rx="5.5" ry="2"/><path d="M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/></svg>
+      Server storage</a>
+    <a href="#edr" data-page="edr">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3h12v10H2zM4.5 6l2.2 2-2.2 2M8.5 10.5h3"/></svg>
+      EDR</a>
+    <a href="#users" data-page="users">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="5" r="2.5"/><path d="M1.5 14c0-3 2-4.5 4.5-4.5s4.5 1.5 4.5 4.5M10.5 3a2.5 2.5 0 010 4.5M12 9.8c1.6.6 2.5 2 2.5 4.2"/></svg>
+      Users</a>
+    <a href="#settings" data-page="settings">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/></svg>
+      Settings</a>
+    <a href="#analytics" data-page="analytics">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3v10h10"/><path d="M5 10l2.5-3L10 9l3-4.5"/></svg>
+      Analytics</a>
+  </nav>
+  <main id="main"></main>
+</div>
+
+<template id="tpl-overview">
+  <h1>Overview</h1>
+  <p class="sub">Security signal across every monitored host, since the collector started.</p>
+  <div class="tiles">
+    <div class="tile"><div class="label">Open incidents</div><div class="value alert" id="s-open">–</div></div>
+    <div class="tile"><div class="label">Events stored</div><div class="value" id="s-events">–</div></div>
+    <div class="tile"><div class="label">Hosts reporting</div><div class="value" id="s-hosts">–</div></div>
+    <div class="tile"><div class="label">Active rules</div><div class="value" id="s-rules">–</div></div>
+  </div>
+  <div class="panel">
+    <h2>Events, last 24 hours</h2>
+    <div class="chart-wrap" id="chart-wrap"></div>
+  </div>
+  <div class="panel">
+    <h2>Most recent incidents</h2>
+    <table><thead><tr><th>Severity</th><th>Incident</th><th>Host</th><th>Created</th></tr></thead>
+    <tbody id="overview-incidents"></tbody></table>
+  </div>
+</template>
+
+<template id="tpl-incidents">
+  <div class="split">
+    <aside class="queue panel">
+      <input type="search" id="inc-search" placeholder="Search tickets or PCs…">
+      <div class="chips" id="inc-chips">
+        <button class="chip" data-v="all">All</button>
+        <button class="chip" data-v="new">Untouched</button>
+        <button class="chip" data-v="working">Working</button>
+        <button class="chip" data-v="closed">Closed</button>
+        <button class="chip" data-v="high">High</button>
+      </div>
+      <div class="muted" id="inc-count"></div>
+      <div id="inc-list"></div>
+    </aside>
+    <section id="ticket"></section>
+  </div>
+</template>
+
+<template id="tpl-alert">
+  <div class="panel">
+    <h1 id="a-title"></h1>
+    <p class="sub" id="a-meta"></p>
+    <p class="summary" id="a-summary"></p>
+    <dl class="facts" id="a-facts"></dl>
+  </div>
+  <div class="cards">
+    <div class="panel"><h2>Computer</h2><div id="a-host"></div></div>
+    <div class="panel hidden" id="a-user-panel"><h2>User</h2><div id="a-user"></div></div>
+  </div>
+  <div class="panel"><h2>Indicators</h2><div id="a-iocs"></div></div>
+  <div class="panel"><div class="head-row"><h2 id="a-rel-title">Related events</h2><a class="btn" href="#logs" id="a-alllogs">Open all in logs</a></div><div id="a-rel-events"></div></div>
+  <div class="panel" id="a-story-panel"><h2>What happened</h2><div id="a-story"></div></div>
+  <div class="panel">
+    <h2>Ticket timeline</h2>
+    <div id="a-notes"></div>
+    <div class="toolbar" style="margin-top:10px"><input id="a-note" class="wide" maxlength="2000" placeholder="Add an investigation note…"><button class="btn primary" id="a-add">Add note</button></div>
+    <div class="toolbar"><button class="btn" id="a-start">Start investigating</button><button class="btn" id="a-reopen">Reopen ticket</button><span class="muted" id="a-message"></span></div>
+  </div>
+  <div class="cards" id="a-actions">
+    <div class="panel"><h2>Escalate</h2>
+      <p><input id="a-to" class="wide" maxlength="80" placeholder="To (who is taking this on)"></p>
+      <p><textarea id="a-handoff" rows="4" maxlength="1800" placeholder="PC / user / what fired / what you found in the logs / why you cannot clear it"></textarea></p>
+      <button class="btn" id="a-escalate">Escalate</button> <span class="muted" id="a-escalate-msg"></span>
+      <p class="muted">Recorded on this ticket only. Nothing is sent to anyone.</p>
+    </div>
+    <div class="panel"><h2>Close ticket</h2>
+      <p><select id="a-reason"><option value="">Reason…</option><option value="false positive">False positive</option><option value="true positive">True positive</option><option value="expected activity">Expected activity</option></select></p>
+      <p><textarea id="a-closing" rows="4" maxlength="1900" placeholder="Why is this safe to close? Cite the evidence you checked."></textarea></p>
+      <button class="btn primary" id="a-close">Close ticket</button> <span class="muted" id="a-close-msg"></span>
+    </div>
+  </div>
+  <div class="panel"><details class="fold"><summary>Raw events that triggered it</summary><table><thead><tr><th>Count</th><th>First / last</th><th>Host</th><th>Type</th><th>Detail</th></tr></thead><tbody id="a-events"></tbody></table></details></div>
+  <div class="panel"><details class="fold"><summary>Everything else on this PC around that time</summary><table><thead><tr><th>Count</th><th>First / last</th><th>Host</th><th>Type</th><th>Detail</th></tr></thead><tbody id="a-timeline"></tbody></table></details></div>
+  <div class="panel"><details class="fold"><summary>Other incidents on this PC</summary><table><thead><tr><th>Severity</th><th>Incident</th><th>Status</th><th>Created</th></tr></thead><tbody id="a-related"></tbody></table></details></div>
+</template>
+
+<template id="tpl-logs">
+  <h1>Logs</h1>
+  <p class="sub">Words must all match. Use <code class="mono">field:value</code> to search one field, <code class="mono">-word</code> to exclude,
+    and quotes around phrases. Example: <code class="mono">user:admin outcome:failure -logon_type:5</code></p>
+  <div class="toolbar">
+    <input type="search" id="log-search" class="wide" placeholder="Search events…">
+    <select id="log-type"><option value="">All types</option>
+      <option>logon</option><option>process</option><option>posh</option><option>new_user</option><option>group_change</option>
+      <option>scheduled_task</option><option>service_install</option><option>account_lockout</option><option>log_cleared</option><option>file_change</option><option>dns</option><option>agent_silent</option></select>
+    <select id="log-host"><option value="">All hosts</option></select>
+    <label><input type="checkbox" id="log-group" checked> Group identical</label>
+    <button class="btn primary" id="log-go">Search</button>
+    <button class="btn" id="log-export">Export CSV</button>
+  </div>
+  <div class="toolbar">
+    <button class="btn" id="log-full"></button>
+    <div class="chips" id="log-hours">
+      <button class="chip" data-h="1">1 hour</button><button class="chip" data-h="2">2 hours</button><button class="chip" data-h="3">3 hours</button>
+      <button class="chip" data-h="4">4 hours</button><button class="chip" data-h="8">8 hours</button><button class="chip" data-h="24">24 hours</button>
+      <button class="chip" data-h="168">7 days</button><button class="chip" data-h="">All</button>
+    </div>
+    <label>or last <input type="number" id="log-custom" min="1" max="17520" style="width:70px"> hours</label>
+  </div>
+  <div class="panel hidden" id="log-tree"></div>
+  <p class="muted" id="log-count"></p>
+  <table><thead id="logs-head"></thead>
+  <tbody id="logs-body"></tbody></table>
+  <div id="logs-empty" class="empty hidden">No events match this search.</div>
+</template>
+
+<template id="tpl-lookup">
+  <h1>Threat lookup</h1>
+  <p class="sub">Check a public IP address, domain, URL or file hash on VirusTotal. Only that value is sent.</p>
+  <div class="toolbar"><input id="ioc-input" class="wide" placeholder="e.g. a SHA256 hash or an IP address"><button class="btn primary" id="ioc-go">Check</button></div>
+  <p class="muted" id="ioc-state"></p>
+  <div id="ioc-result"></div>
+</template>
+
+<template id="tpl-entities">
+  <h1>Entities</h1>
+  <p class="sub">Every PC with an agent or events. Click one for its details.</p>
+  <table><thead><tr><th>Computer</th><th>Risk</th><th>IP addresses</th><th>Windows</th><th>Open incidents</th><th>Events</th><th>Last check-in</th></tr></thead>
+  <tbody id="entities-body"></tbody></table>
+  <div id="entities-empty" class="empty hidden">No hosts have reported yet.</div>
+  <div class="panel" style="margin-top:20px"><h2>Other devices seen on the network</h2>
+    <table><thead><tr><th>Address</th><th>Name</th><th>Name from</th><th>Network card</th></tr></thead><tbody id="devices-body"></tbody></table></div>
+</template>
+
+<template id="tpl-host">
+  <p><a href="#entities">← All computers</a></p>
+  <div class="host-head"><h1 id="h-title"></h1><span id="h-pills"></span></div>
+  <p class="sub" id="h-sub"></p>
+  <div class="tabs" id="h-tabs">
+    <button data-t="tree">Process tree</button><button data-t="problems">Problems</button><button data-t="network">Network</button><button data-t="files">Files</button><button data-t="about">About</button>
+  </div>
+  <div data-tab="tree">
+    <div class="toolbar">
+      <label>Show <select id="h-hours"><option value="1">last hour</option><option value="4">last 4 hours</option><option value="24">last 24 hours</option><option value="168">last 7 days</option></select></label>
+      <input type="search" id="h-find" placeholder="Find a program, command or user…">
+      <span class="muted" id="h-count"></span>
+    </div>
+    <div class="panel tree clicky" id="h-tree"></div>
+    <div class="panel hidden" id="h-detail"></div>
+  </div>
+  <div data-tab="problems">
+    <div class="toolbar"><button class="btn primary" id="h-ask">Get problem report</button><span class="muted" id="h-ask-msg"></span></div>
+    <div class="toolbar">
+      <label>Show <select id="h-p-hours"><option value="1">last hour</option><option value="4">last 4 hours</option><option value="24">last 24 hours</option><option value="0">last 7 days</option></select></label>
+      <input type="search" id="h-p-find" placeholder="Search a program or printer, e.g. outlook">
+    </div>
+    <div id="h-problems"></div>
+  </div>
+  <div data-tab="network">
+  <div class="panel"><h2>Programs connected to the network (latest snapshot)</h2><table><thead><tr><th>Program</th><th>Connected to</th><th>Which PC</th></tr></thead><tbody id="h-conns"></tbody></table></div>
+  <div class="panel"><details class="fold"><summary id="h-listen-title">Open ports</summary><table><thead><tr><th>Listening on</th><th>Program</th></tr></thead><tbody id="h-listen"></tbody></table></details></div>
+  <div class="panel"><h2>Logons coming from the network</h2><table><thead><tr><th>From address</th><th>Which PC</th><th>Account</th><th>Result</th><th>Count</th><th>Last</th></tr></thead><tbody id="h-sources"></tbody></table></div>
+  </div>
+  <div data-tab="files">
+    <div class="panel"><h2>File changes (last 7 days)</h2><table><thead><tr><th>Time</th><th>Change</th><th>File</th></tr></thead><tbody id="h-files"></tbody></table></div>
+  </div>
+  <div data-tab="about">
+  <div class="panel"><h2>About this PC</h2><dl class="facts" id="h-facts"></dl></div>
+  <div class="panel"><h2>Incidents</h2><table><thead><tr><th>Severity</th><th>Incident</th><th>Count</th><th>Status</th><th>Last activity</th></tr></thead><tbody id="h-alerts"></tbody></table></div>
+  <div class="panel"><h2>Who has logged on</h2><table><thead><tr><th>Account</th><th>Result</th><th>Count</th><th>Last</th></tr></thead><tbody id="h-users"></tbody></table></div>
+  <div class="panel"><details class="fold"><summary id="h-apps-title">Installed apps</summary><div class="toolbar" style="margin-top:10px"><input type="search" id="h-app-search" placeholder="Search apps…"></div><table><thead><tr><th>Name</th><th>Version</th><th>Publisher</th><th>Installed</th></tr></thead><tbody id="h-apps"></tbody></table></details></div>
+  </div>
+</template>
+
+<template id="tpl-ip">
+  <p><a href="#entities">← All computers</a></p>
+  <h1 id="i-title"></h1>
+  <p class="sub" id="i-sub"></p>
+  <div class="panel hidden" id="i-vt-panel"><h2>Reputation</h2><button class="btn" id="i-vt">Check on VirusTotal</button> <span id="i-vt-out"></span></div>
+  <div class="panel"><h2>Logons from this address</h2><table><thead><tr><th>To computer</th><th>Account</th><th>Result</th><th>Count</th><th>First</th><th>Last</th></tr></thead><tbody id="i-logons"></tbody></table></div>
+  <div class="panel"><h2>PCs connected to this address</h2><table><thead><tr><th>Computer</th><th>Program</th><th>Connection</th><th>Seen</th></tr></thead><tbody id="i-conns"></tbody></table></div>
+</template>
+
+<template id="tpl-agents">
+  <h1>Agents</h1>
+  <p class="sub">A running agent checks in about once a minute. New agent keys are created on the server with
+    <code class="mono">logdrift-collector gen-agent &lt;name&gt;</code>.</p>
+  <table><thead><tr><th>Name</th><th>Computer</th><th>Status</th><th>Enabled</th><th>Last check-in</th></tr></thead>
+  <tbody id="agents-body"></tbody></table>
+  <div id="agents-empty" class="empty hidden">No agents registered yet.</div>
+</template>
+
+<template id="tpl-updates">
+  <h1>Agent updates</h1>
+  <p class="sub">PCs ask the server for changes every two minutes. Nothing restarts a PC. Try one PC first, then push to all.</p>
+  <div class="banner hidden" id="u-nopw">No password is set on the server yet, so nothing can be pushed.</div>
+  <div class="panel">
+    <h2>Send to</h2>
+    <div class="toolbar">
+      <select id="u-target"></select>
+      <input type="password" id="u-password" placeholder="Password" autocomplete="off">
+    </div>
+    <div class="muted" id="u-message"></div>
+  </div>
+  <div class="panel">
+    <h2>New agent version</h2>
+    <p id="u-release" class="muted"></p>
+    <button class="btn primary" id="u-push-version">Push this version</button>
+  </div>
+  <div class="panel">
+    <h2>Settings</h2>
+    <p class="muted">Event types to collect:</p>
+    <div class="toolbar" id="u-types"></div>
+    <div class="toolbar">
+      <label>Send every <input type="number" id="u-interval" min="5" max="300" value="10" style="width:70px"> seconds</label>
+      <label>Windows process logging <select id="u-proc"><option value="">Leave as it is</option><option value="on">Turn on</option><option value="off">Turn off</option></select></label>
+    </div>
+    <button class="btn primary" id="u-push-settings">Push settings</button>
+  </div>
+  <div class="panel">
+    <h2>PCs</h2>
+    <table><thead><tr><th>Agent</th><th>Computer</th><th>Version</th><th>Update</th><th>Last check-in</th></tr></thead><tbody id="u-agents"></tbody></table>
+  </div>
+</template>
+
+<template id="tpl-storage">
+  <h1>Server storage</h1>
+  <p class="sub">Old logs are deleted oldest-first when either limit is reached. The server checks every 10 minutes.</p>
+  <div class="panel"><h2>Log space</h2><div id="s-log-text"></div><div class="bar"><div id="s-log-bar"></div></div></div>
+  <div class="panel"><h2>Whole disk</h2><div id="s-disk-text"></div><div class="bar"><div id="s-disk-bar"></div></div></div>
+  <div class="panel"><h2>What is stored</h2><dl class="facts" id="s-facts"></dl></div>
+  <div class="panel">
+    <h2>When to delete old logs</h2>
+    <div class="toolbar">
+      <label>When logs reach <input type="number" id="s-gb" min="1" max="2000" style="width:80px"> GB</label>
+      <label>or are older than <input type="number" id="s-days" min="1" max="730" style="width:70px"> days</label>
+      <button class="chip" data-days="7">1 week</button><button class="chip" data-days="14">2 weeks</button>
+      <button class="chip" data-days="30">1 month</button><button class="chip" data-days="90">3 months</button>
+    </div>
+    <div class="toolbar"><input type="password" id="s-password" placeholder="Password" autocomplete="off"><button class="btn primary" id="s-save">Save</button></div>
+    <div class="muted" id="s-message">Lowering a limit deletes the older logs straight away. Deleted logs cannot be recovered.</div>
+  </div>
+</template>
+
+<template id="tpl-baseline">
+  <h1>Baseline</h1>
+  <p class="sub">What each PC normally does. <b>New</b> means first seen in the last 24 hours, compared with the older logs. Leave it a few days before trusting that.</p>
+  <div class="toolbar">
+    <label>Look back <select id="b-days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="14">14 days</option><option value="30">30 days</option></select></label>
+    <label>Computer <select id="b-host"></select></label>
+    <label><input type="checkbox" id="b-new"> Only new things</label>
+    <button class="btn primary" id="b-export">Export for tuning</button>
+    <span class="muted" id="b-message"></span>
+  </div>
+  <p class="muted">The export holds computer and account names, program paths and incidents. Script text is left out and password-like values are hidden, but look it over before sharing it.</p>
+  <div id="b-body"></div>
+</template>
+
+<template id="tpl-settings">
+  <h1>Settings</h1>
+  <p class="sub">Notifications, backup, and a record of changes. Every change here needs the password.</p>
+  <div class="panel"><h2>Password</h2><input type="password" id="g-password" placeholder="Password" autocomplete="off"> <span class="muted" id="g-message"></span></div>
+  <div class="panel">
+    <h2>Notifications</h2>
+    <p class="muted">Only the rule name, computer and severity are sent, never event contents. At most 20 an hour.</p>
+    <div class="toolbar"><label>Send through <select id="g-channel"><option value="off">Off</option><option value="telegram">Telegram</option><option value="teams">Microsoft Teams / webhook</option></select></label>
+      <label>for incidents of severity <select id="g-min"><option value="high">high only</option><option value="medium">medium and high</option><option value="low">everything</option></select></label></div>
+    <div class="toolbar"><input type="password" id="g-token" class="wide" placeholder="Telegram bot token" autocomplete="off"><input id="g-chat" placeholder="Telegram chat id"></div>
+    <div class="toolbar"><input type="password" id="g-webhook" class="wide" placeholder="Teams webhook address (https://…)" autocomplete="off"></div>
+    <div class="toolbar"><label>Raise an incident when an agent is silent for <input type="number" id="g-silent" min="0" max="10080" style="width:80px"> minutes (0 = never)</label> <span class="muted">A notification only, at any hour; it does not add a ticket.</span></div>
+    <div class="toolbar"><button class="btn primary" id="g-save">Save</button><button class="btn" id="g-test">Send a test message</button></div>
+    <div class="sev high hidden" id="g-error"></div>
+  </div>
+  <div class="panel">
+    <h2>Backup</h2>
+    <p class="muted">Downloads settings, rules, logins, agent keys, incidents and the events behind them. Not the full logs. The server also keeps a week of copies on its own disk, which does not protect against that disk failing. The file contains agent keys, so store it somewhere private.</p>
+    <button class="btn primary" id="g-backup">Download a backup</button>
+  </div>
+  <div class="panel"><h2>Record of changes</h2><table><thead><tr><th>Time</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody id="g-audit"></tbody></table></div>
+</template>
+
+<template id="tpl-edr">
+  <h1>EDR</h1>
+  <p class="sub">Pick a computer to look at it and run commands on it.</p>
+  <div class="panel"><table><thead><tr><th>Computer</th><th>State</th><th>Address</th><th>Signed in</th><th>Agent</th></tr></thead><tbody id="e-body"></tbody></table></div>
+</template>
+
+<template id="tpl-edr-host">
+  <p><a href="#edr">← All computers</a></p>
+  <div class="host-head"><h1 id="t-title"></h1><span id="t-pills"></span>
+    <span class="host-actions">
+      <button class="btn danger" id="t-isolate">Isolate host</button>
+      <button class="btn warn" id="t-unisolate">Un-isolate host</button>
+      <button class="btn danger" id="t-commands">Commands</button>
+      <button class="btn neon" id="t-watch">Watch screen</button>
+      <button class="btn neon" id="t-control">Take control</button>
+    </span></div>
+  <div class="panel hidden" id="t-isolate-warn">
+    <h2>Isolate this PC?</h2>
+    <p>This cuts <b id="t-iso-host"></b> off from your network and the internet <b>completely</b> — printing, file
+      shares, remote access tools, browsing, everything — except LogDrift's own connection back to this server.
+      Nobody can reach it, and it can't reach anything, until you un-isolate it.</p>
+    <p>Before anything changes, the PC saves a snapshot of its whole firewall, and un-isolating puts that snapshot back,
+      so printers, shares and everything else return exactly as they were. Only do this if the PC may be compromised or
+      needs to be stopped right now. (Windows 7 PCs are isolated the same way, but that has not been tested there.)</p>
+    <p>It still needs a key stick (everyday or backup) and your approval in LogDrift Console before it actually runs.</p>
+    <div class="toolbar"><input id="t-iso-confirm" placeholder="Type ALLOW to confirm" style="width:220px">
+      <button class="btn danger" id="t-iso-go">Isolate this PC</button>
+      <button class="btn" id="t-iso-cancel">Cancel</button></div>
+  </div>
+  <div class="panel hidden" id="t-unisolate-warn">
+    <h2>Un-isolate this PC?</h2>
+    <p>This puts <b id="t-uniso-host"></b>'s firewall back exactly as it was before it was isolated (from the snapshot
+      taken then). If it was isolated over a security concern, make sure that is resolved first. On a PC that is not
+      isolated this changes nothing.</p>
+    <div class="toolbar"><button class="btn warn" id="t-uniso-go">Yes, un-isolate it</button>
+      <button class="btn" id="t-uniso-cancel">Cancel</button></div>
+  </div>
+  <div class="panel"><h2>About this PC</h2><dl class="facts" id="t-facts"></dl></div>
+  <div class="panel hidden" id="t-term">
+    <div class="head-row"><h2 id="t-state">Terminal</h2>
+      <span><button class="chip" data-shell="powershell">PowerShell</button> <button class="chip" data-shell="cmd">CMD</button></span></div>
+    <pre class="screen" id="t-screen"></pre>
+    <div class="prompt"><span class="mono" id="t-prompt">PS&gt;</span><input id="t-input" class="mono" maxlength="1500" autocomplete="off" spellcheck="false" disabled></div>
+    <label class="muted"><input type="checkbox" id="t-show"> Show on their screen</label>
+    <p class="hidden" id="t-show-warn"><b>If this is ticked, whoever is signed in on that PC will see exactly what you run, live, while they're working.</b></p>
+    <p class="muted">Every line must be approved in LogDrift Console before it runs. It cannot answer questions the command asks, and stops after 2 minutes.</p>
+  </div>
+  <div class="panel hidden" id="t-watch-panel">
+    <div class="head-row"><h2 id="t-watch-state">Watch screen</h2>
+      <button class="chip hidden" id="t-watch-full">Fullscreen</button></div>
+    <div id="t-watch-screen" class="screen" style="padding:0;display:flex;align-items:center;justify-content:center;min-height:200px;background:#000">
+      <canvas id="t-watch-img" style="max-width:100%;max-height:70vh;display:none"></canvas>
+      <span id="t-watch-placeholder" class="muted">Waiting for the first frame…</span>
+    </div>
+    <div class="prompt">
+      <button class="btn neon" id="t-watch-go">Start</button>
+      <button class="btn hidden" id="t-watch-stop">Stop watching</button></div>
+    <p class="muted">There is no on-screen sign that this is running - only use it when you already know it's fine with them. Needs a key stick and your approval in LogDrift Console, same as any command.</p>
+  </div>
+  <div class="panel hidden" id="t-control-panel">
+    <div class="head-row"><h2 id="t-control-state">Take control</h2>
+      <button class="chip hidden" id="t-control-full">Fullscreen</button></div>
+    <div id="t-control-screen" class="screen" style="padding:0;display:flex;align-items:center;justify-content:center;min-height:200px;background:#000">
+      <canvas id="t-control-img" tabindex="0" style="max-width:100%;max-height:70vh;display:none;cursor:default;outline:none"></canvas>
+      <span id="t-control-placeholder" class="muted">Waiting for the first frame…</span>
+    </div>
+    <div class="prompt">
+      <button class="btn neon" id="t-control-go">Start</button>
+      <button class="btn hidden" id="t-control-stop">Stop controlling</button></div>
+    <p class="muted">Full mouse and keyboard control, for up to 30 minutes. There is no on-screen sign that this is
+      running - only use it when you already know it's fine with them. Click the image once to start sending your
+      clicks and typing there. Needs a key stick and your approval in LogDrift Console, same as any command.
+      Text is typed in as keystrokes, so it works into any program, the sign-in box and admin prompts included.
+      Typing text and sending files appear here once the screen is live.</p>
+    <div class="hidden" id="t-live-tools">
+    <div id="t-paste-row">
+      <div class="toolbar"><textarea id="t-paste-text" rows="2" maxlength="20000" placeholder="Text to type into their screen (or click their screen and press Ctrl+V to type what you copied here)" style="flex:1;min-width:260px"></textarea>
+        <button class="btn" id="t-paste-go">Type it there</button></div>
+      <p class="muted" id="t-paste-msg"></p>
+    </div>
+    <div id="t-file-panel">
+    <h3>Send a file to this PC</h3>
+    <div class="toolbar"><input type="file" id="t-file-pick"><button class="btn neon" id="t-file-go">Send file</button></div>
+    <p class="muted" id="t-file-msg">Up to 50 MB. It is saved in the PC's shared folder C:\Users\Public\LogDrift-Received and is never opened or run.
+      It needs a key stick and your approval in LogDrift Console, which shows the file's name, size and fingerprint.</p>
+    </div>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-users">
+  <h1>Users</h1>
+  <p class="sub">Who can sign in to LogDrift with a name and password. Everyone listed can see and do everything.</p>
+  <div class="panel"><p id="u-you"></p><button class="btn" id="u-signout">Sign out</button></div>
+  <div class="panel">
+    <h2>People who can sign in</h2>
+    <table><thead><tr><th>Name</th><th>State</th><th>Code app</th><th>Fingerprints</th><th></th></tr></thead><tbody id="u-list"></tbody></table>
+  </div>
+  <div class="panel">
+    <h2>Add a user, or change a password</h2>
+    <div class="toolbar"><input id="u-name" placeholder="Name (letters and numbers)" maxlength="40" autocomplete="off">
+      <input type="password" id="u-pw" placeholder="Their password (8 or more)" autocomplete="new-password">
+      <input type="password" id="u-pw2" placeholder="Same password again" autocomplete="new-password"></div>
+    <div class="toolbar"><input type="password" id="u-master" placeholder="Your LogDrift password" autocomplete="off">
+      <button class="btn primary" id="u-save">Save user</button><span class="muted" id="u-msg"></span></div>
+    <p class="muted">The LogDrift password is the one you use to publish updates. It is needed to add or remove anyone, and for the buttons above.</p>
+  </div>
+  <div class="panel hidden" id="u-totp">
+    <h2>Set up the authenticator app</h2>
+    <p>In your app, add an account, choose to enter a key by hand, and type this key (time based, 6 digits):</p>
+    <p><code class="mono" id="u-secret" style="font-size:17px"></code></p>
+    <div class="toolbar"><input id="u-code" inputmode="numeric" maxlength="7" placeholder="6-digit code it shows"><button class="btn primary" id="u-confirm">Confirm</button><span class="muted" id="u-totp-msg"></span></div>
+    <p class="muted">This code is what gets you back in if you forget your password or the account locks.</p>
+  </div>
+</template>
+
+<template id="tpl-analytics">
+  <h1>Analytics rules</h1>
+  <p class="sub">Each rule says: if an event looks like this, raise an incident. Process rules need Windows process logging turned on.</p>
+  <div class="panel">
+    <h2>Add a rule or exception</h2>
+    <div class="toolbar">
+      <label>What it does <select id="r-mode"><option value="rule">Raise an incident</option><option value="exception">Exception: raise nothing</option></select></label>
+      <label id="r-host-label" class="hidden">Only on <select id="r-host"></select></label>
+    </div>
+    <div class="toolbar">
+      <input id="r-name" class="wide" maxlength="200" placeholder="Name, e.g. AnyDesk was started">
+      <label id="r-sev-label">Severity <select id="r-sev"><option>low</option><option selected>medium</option><option>high</option></select></label>
+      <label>Event type <select id="r-type"></select></label>
+    </div>
+    <p class="muted">All conditions must be true. Capital letters do not matter. For "any of these", separate values with a | sign.</p>
+    <div id="r-conditions"></div>
+    <div class="toolbar"><button class="btn" id="r-more">+ Add condition</button><button class="btn" id="r-test">Test on the last 7 days</button></div>
+    <div class="toolbar" id="r-counting">
+      <label>Only after <input type="number" id="r-count" min="1" max="1000" value="1" style="width:70px"> matches</label>
+      <label>within <input type="number" id="r-minutes" min="1" max="1440" value="10" style="width:70px"> minutes</label>
+      <label>counted per <select id="r-group"></select></label>
+      <label>MITRE technique <input id="r-technique" maxlength="12" placeholder="e.g. T1219" style="width:100px"></label>
+    </div>
+    <div class="toolbar"><input type="password" id="r-password" placeholder="Password" autocomplete="off"><button class="btn primary" id="r-save">Save</button></div>
+    <div class="muted" id="r-message"></div>
+    <div id="r-examples"></div>
+  </div>
+  <div class="panel"><details class="fold"><summary>Import a Sigma rule</summary>
+    <p class="muted">Paste one rule from a source you trust. It fills in the form above so you can test it before saving. Only simple process, PowerShell and DNS rules can be imported.</p>
+    <textarea id="r-sigma" rows="9" spellcheck="false" style="width:100%;background:var(--surface-3);color:var(--text-primary);border:1px solid var(--border);border-radius:4px;padding:8px;font-family:ui-monospace,Consolas,monospace"></textarea>
+    <div class="toolbar"><button class="btn" id="r-import">Import into the form</button></div></details></div>
+  <div class="panel"><h2>Exceptions: known-good activity that raises no incident (still logged)</h2>
+    <table><thead><tr><th>Computer</th><th>Name</th><th>Applies to</th><th>Ignores</th><th></th></tr></thead><tbody id="x-body"></tbody></table></div>
+  <table><thead><tr><th>Severity</th><th>Rule</th><th>Applies to</th><th>Looks for</th><th></th></tr></thead>
+  <tbody id="rules-body"></tbody></table>
+  <div id="rules-empty" class="empty hidden">No rules loaded.</div>
+</template>
+
+<script>
+const key = new URLSearchParams(location.search).get('key');
+const qs = (obj) => Object.entries(obj).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`${k}=${encodeURIComponent(v)}`).join('&');
+async function api(path, params={}){
+  const r = await fetch(path + '?' + qs({...params, key}));
+  if(r.status === 401) location.replace('/');
+  if(!r.ok) throw new Error('request failed');
+  const body = await r.json();
+  if(body && body.error && path !== '/api/lookup') throw new Error(body.error);
+  return body;
+}
+// Asks the collector for the picture after number `after`, letting it hold the request open
+// for up to ~0.8 s until one exists. An older collector ignores that and answers at once.
+const canDecodeVideo = typeof VideoDecoder !== 'undefined' && typeof EncodedVideoChunk !== 'undefined';
+async function fetchLiveFrame(host, key, after){
+  const r = await fetch('/api/watch-frame?' + qs({host, key, after, wait: 800, video: canDecodeVideo ? 1 : 0, t: Date.now()}), {cache: 'no-store'});
+  if(r.status === 204) return {none: true};
+  if(r.status === 415){
+    const j = await r.json().catch(() => ({}));
+    return {error: (j.error || 'this PC is sending live video') + (window.isSecureContext ? '' : ' (this page is not a secure context; use the https:// address)')};
+  }
+  if(!r.ok) throw new Error('no frame');
+  const seq = parseInt(r.headers.get('X-Seq') || '0', 10);
+  if((r.headers.get('Content-Type') || '').includes('logdrift-video')) return {video: new Uint8Array(await r.arrayBuffer()), seq};
+  return {blob: await r.blob(), seq};
+}
+
+// Draws what the agent sends onto a canvas: H.264 video decoded by the browser (WebCodecs), or a plain
+// JPEG picture when the agent could not do video. The picture's size is the canvas's own size, which the
+// click-position code relies on.
+function makeScreen(canvas){
+  const ctx = canvas.getContext('2d');
+  let decoder = null, codec = '', stamp = 0, broken = false;
+  const paint = (src, w, h) => {
+    if(canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+    ctx.drawImage(src, 0, 0);
+  };
+  const reset = () => { try{ if(decoder) decoder.close(); }catch(e){} decoder = null; codec = ''; };
+  // the profile / level the stream announces in its parameter set, as the decoder wants them written
+  const codecOf = (b) => {
+    for(let i = 0; i + 6 < b.length; i++){
+      if(b[i] === 0 && b[i+1] === 0 && b[i+2] === 1 && (b[i+3] & 31) === 7){
+        const h = n => n.toString(16).padStart(2, '0');
+        return 'avc1.' + h(b[i+4]) + h(b[i+5]) + h(b[i+6]);
+      }
+    }
+    return '';
+  };
+  return {
+    needResync(){ const b = broken; broken = false; return b; },
+    async show(f){
+      if(f.blob){ reset(); const bmp = await createImageBitmap(f.blob); paint(bmp, bmp.width, bmp.height); bmp.close(); return; }
+      const d = f.video, view = new DataView(d.buffer, d.byteOffset, d.byteLength);
+      let i = 0;
+      while(i + 5 <= d.length){
+        const len = view.getUint32(i, true), isKey = d[i+4] !== 0; i += 5;
+        const pic = d.subarray(i, i + len); i += len;
+        if(isKey){
+          const c = codecOf(pic);
+          if(c && (!decoder || decoder.state === 'closed' || c !== codec)){
+            reset();
+            decoder = new VideoDecoder({output: fr => { paint(fr, fr.displayWidth, fr.displayHeight); fr.close(); }, error: () => { broken = true; reset(); }});
+            decoder.configure({codec: c, optimizeForLatency: true});
+            codec = c;
+          }
+        }
+        if(!decoder || decoder.state !== 'configured') continue; // wait for a key frame
+        stamp += 33333;
+        decoder.decode(new EncodedVideoChunk({type: isKey ? 'key' : 'delta', timestamp: stamp, data: pic}));
+      }
+    }
+  };
+}
+
+async function apiPost(path, data){
+  const r = await fetch(path + '?' + qs({key}), {method:'POST', body: JSON.stringify(data)});
+  if(!r.ok) throw new Error('request failed');
+  return r.json();
+}
+
+const SEV_ICON = {
+  high:  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1l7 13H1L8 1z"/><path d="M8 6v4M8 12h.01"/></svg>',
+  medium:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6.3"/><path d="M8 5v4M8 11h.01"/></svg>',
+  low:   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6.3"/><path d="M8 7v2M8 10.5h.01"/></svg>',
+};
+const $ = (root, sel) => root.querySelector(sel);
+function escapeHtml(s){
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function sevBadge(sev){
+  const s = ['high','medium','low','info'].includes((sev||'').toLowerCase()) ? sev.toLowerCase() : 'low';
+  return `<span class="sev ${s}">${SEV_ICON[s] || SEV_ICON.low}${s.charAt(0).toUpperCase()+s.slice(1)}</span>`;
+}
+/* stored times are UTC; show them in this computer's local time */
+function fmtTs(ts){
+  if(!ts) return '';
+  const d = new Date(ts.slice(0,19) + 'Z');
+  return isNaN(d) ? escapeHtml(ts) : d.toLocaleString('sv-SE');
+}
+const statusPill = (s) => `<span class="status-pill ${s==='closed'?'closed':'open'}">${escapeHtml(s.charAt(0).toUpperCase()+s.slice(1))}</span>`;
+
+function summarize(e){
+  const d = e.data || {};
+  switch(e.type){
+    case 'logon': return `${d.outcome||''} logon: ${d.user||'?'} (type ${d.logon_type||'?'}${d.src_ip && d.src_ip!=='-' ? ', from '+d.src_ip : ''})`;
+    case 'process': return `${d.image||'?'} ${(d.cmdline||'').slice(0,100)}`;
+    case 'posh': return (d.script||'').slice(0,110) || '(script block)';
+    case 'new_user': return `new user ${d.user||'?'} by ${d.by||'?'}`;
+    case 'group_change': return `${d.user||'?'} added to ${d.group||'?'} by ${d.by||'?'}`;
+    case 'scheduled_task': return `task ${d.task_name||'?'} by ${d.by||'?'}`;
+    case 'service_install': return `service ${d.service_name||'?'}: ${d.image||''}`;
+    case 'account_lockout': return `account locked out: ${d.user||'?'}`;
+    case 'log_cleared': return 'Security log was cleared';
+    case 'file_change': return `${d.change||'changed'}: ${d.path||'?'}`;
+    case 'dns': return `${d.image ? d.image.split('\\').pop() + ' looked up ' : 'looked up '}${d.query||'?'}`;
+    case 'agent_silent': return `agent ${d.agent||''} last checked in ${fmtTs(d.last_check_in)}`;
+    default: return JSON.stringify(d).slice(0,110);
+  }
+}
+const flagBadge = (flag) => flag ? '<br>' + sevBadge(flag) : '';
+const eventRows = (events) => events.length ? events.map(e => `
+  <tr class="row ${e.flag ? 'f-' + escapeHtml(e.flag) : ''}"><td class="ts">${fmtTs(e.ts)}</td><td>${escapeHtml(e.host)}</td><td class="mono">${escapeHtml(e.type)}${flagBadge(e.flag)}</td>
+  <td><details class="raw"><summary>${escapeHtml(summarize(e))}</summary><pre>${escapeHtml(JSON.stringify(e.data, null, 2))}</pre></details></td></tr>`).join('')
+  : '<tr><td colspan="4" class="empty">Nothing here.</td></tr>';
+
+const groupRows = (groups) => groups.length ? groups.map(g => `
+  <tr class="row ${g.flag ? 'f-' + escapeHtml(g.flag) : ''}"><td><span class="count">${g.count}</span></td>
+  <td class="ts">${fmtTs(g.first)}${g.count > 1 ? '<br>' + fmtTs(g.last) : ''}</td>
+  <td><a href="#host/${encodeURIComponent(g.host)}">${escapeHtml(g.host)}</a></td><td class="mono">${escapeHtml(g.type)}${flagBadge(g.flag)}</td>
+  <td><details class="raw"><summary>${escapeHtml(summarize(g))}</summary><pre>${escapeHtml(JSON.stringify(g.data, null, 2))}</pre></details></td></tr>`).join('')
+  : '<tr><td colspan="5" class="empty">Nothing here.</td></tr>';
+
+/* identical apart from the time */
+function groupEvents(events){
+  const map = new Map();
+  for(const e of events){
+    const {ts, ...data} = e.data || {};
+    const k = e.host + '|' + e.type + '|' + JSON.stringify(data);
+    const g = map.get(k);
+    if(!g) map.set(k, {count:1, first:e.ts, last:e.ts, host:e.host, type:e.type, data, flag:e.flag});
+    else { g.flag = ['high','medium','low'].find(s => s === g.flag || s === e.flag); g.count++; if(e.ts < g.first) g.first = e.ts; if(e.ts > g.last) g.last = e.ts; }
+  }
+  return [...map.values()];
+}
+
+async function lookupInto(box, indicator){
+  box.textContent = 'checking…';
+  let r;
+  try { r = await api('/api/lookup', {indicator}); } catch { box.textContent = 'lookup failed'; return; }
+  let html = '';
+  if(r.stats){
+    const bad = r.stats.malicious || 0, sus = r.stats.suspicious || 0;
+    const total = Object.values(r.stats).reduce((a,b)=>a+b, 0);
+    html = `<span class="sev ${bad?'high':sus?'medium':'low'}">${bad} of ${total} engines say malicious, ${sus} suspicious</span>`;
+  } else if(r.unknown) html = '<span class="muted">VirusTotal has never seen this.</span>';
+  else html = `<span class="muted">${escapeHtml(r.error || 'no result')}</span>`;
+  if(r.link && r.link.startsWith('https://www.virustotal.com/'))
+    html += ` · <a href="${escapeHtml(r.link)}" target="_blank" rel="noopener noreferrer">open on virustotal.com</a>`;
+  box.innerHTML = html;
+}
+
+/* a computer name with its editable nickname beside it */
+const named = (host, nick) => `<span class="named" data-host="${escapeHtml(host)}" data-nick="${escapeHtml(nick || '')}">
+  ${escapeHtml(host)}<span class="nick">${escapeHtml(nick || '')}</span><button class="edit" title="Edit nickname">✎</button></span>`;
+function wireNicknames(body, redraw){
+  body.querySelectorAll('.named').forEach(box => {
+    box.onclick = (e) => {
+      if(!e.target.closest('.edit, input')) return;
+      e.stopPropagation();
+      if(box.querySelector('input')) return;
+      const input = document.createElement('input');
+      input.value = box.dataset.nick;
+      input.maxLength = 40;
+      input.placeholder = 'Nickname, then Enter';
+      box.querySelector('.nick').replaceWith(input);
+      box.querySelector('.edit').remove();
+      input.focus();
+      let done = false;
+      const finish = async (save) => {
+        if(done) return;
+        done = true;
+        try { if(save) await apiPost('/api/nickname', {host: box.dataset.host, nick: input.value}); }
+        finally { input.blur(); redraw(); }
+      };
+      input.onkeydown = (ev) => { if(ev.key === 'Enter') finish(true); if(ev.key === 'Escape') finish(false); };
+      input.onblur = () => finish(true);
+    };
+  });
+}
+
+/* ---------------- line chart ---------------- */
+function renderChart(container, points){
+  const w = container.clientWidth || 760, h = 160, pad = 28;
+  const max = Math.max(1, ...points.map(p=>p.count));
+  const stepX = (w - pad*2) / Math.max(1, points.length - 1);
+  const xy = points.map((p,i)=>[pad + i*stepX, h - pad - (p.count/max)*(h - pad*1.6)]);
+  const path = xy.map((pt,i)=> (i===0?'M':'L') + pt[0].toFixed(1) + ',' + pt[1].toFixed(1)).join(' ');
+  const areaPath = path + ` L${xy[xy.length-1][0]},${h-pad} L${xy[0][0]},${h-pad} Z`;
+  const last = points[points.length-1];
+  container.innerHTML = `<div style="position:relative">
+  <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block">
+    <line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" stroke="var(--baseline)" stroke-width="1"/>
+    <path d="${areaPath}" fill="var(--series-1)" opacity="0.12" stroke="none"/>
+    <path d="${path}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="${xy[xy.length-1][0]}" cy="${xy[xy.length-1][1]}" r="3" fill="var(--series-1)"/>
+    <text x="${pad}" y="${h-8}" fill="var(--text-secondary)" font-size="11">24h ago</text>
+    <text x="${w-pad}" y="${h-8}" fill="var(--text-secondary)" font-size="11" text-anchor="end">now</text>
+    <text x="${xy[xy.length-1][0]}" y="${xy[xy.length-1][1]-8}" fill="var(--text-primary)" font-size="11" text-anchor="end" font-weight="600">${last.count}</text>
+  </svg><div class="chart-tooltip"></div></div>`;
+  const svgEl = $(container,'svg'), tip = $(container,'.chart-tooltip');
+  svgEl.addEventListener('mousemove', (e) => {
+    const rect = svgEl.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (w / rect.width);
+    const idx = Math.max(0, Math.min(points.length - 1, Math.round((mx - pad) / stepX)));
+    const scale = rect.width / w;
+    tip.style.left = (xy[idx][0]*scale) + 'px';
+    tip.style.top = (xy[idx][1]*scale) + 'px';
+    tip.style.display = 'block';
+    tip.innerHTML = `<div class="t1">${fmtTs(points[idx].hour + ':00:00')}</div><div class="t2">${points[idx].count} events</div>`;
+  });
+  svgEl.addEventListener('mouseleave', () => tip.style.display = 'none');
+}
+
+/* ---------------- pages ---------------- */
+const pages = {};
+const incFilter = {status:'all', search:''};
+const logFilter = {q:'', type:'', host:'', hours:'24', full:false};
+
+const incidentRow = (a) => `<tr class="row click" data-id="${a.id}"><td>${sevBadge(a.severity)}</td>
+  <td><a href="#alert/${a.id}">${escapeHtml(a.message)}</a><div class="mono">${escapeHtml(a.rule_id)}</div></td>
+  <td>${escapeHtml(a.host)}</td><td>${a.count}</td><td>${statusPill(a.status)}</td><td class="ts">${fmtTs(a.last_ts || a.ts)}</td></tr>`;
+const clickable = (body) => body.querySelectorAll('tr.click').forEach(tr => tr.onclick = () => location.hash = 'alert/' + tr.dataset.id);
+
+pages.overview = async function(root){
+  let [stats, series, alerts, rules] = await Promise.all([
+    api('/api/stats'), api('/api/timeseries', {hours:24}), api('/api/alerts', {limit:60}), api('/api/rules')
+  ]);
+  root.innerHTML = document.getElementById('tpl-overview').innerHTML;
+  $(root,'#s-open').textContent = stats.open_alerts ?? 0;
+  $(root,'#s-events').textContent = stats.events ?? 0;
+  $(root,'#s-hosts').textContent = stats.hosts ?? 0;
+  $(root,'#s-rules').textContent = rules.length;
+  renderChart($(root,'#chart-wrap'), series);
+  alerts = alerts.filter(a => !infoOnly(a)).slice(0, 8);
+  const body = $(root,'#overview-incidents');
+  body.innerHTML = alerts.length ? alerts.map(a => `
+    <tr class="row click" data-id="${a.id}"><td>${sevBadge(a.severity)}</td><td>${escapeHtml(a.message)}</td>
+    <td>${escapeHtml(a.host)}</td><td class="ts">${fmtTs(a.last_ts || a.ts)}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="empty">No incidents yet.</td></tr>';
+  clickable(body);
+};
+
+/* the ticket list on the left of the incidents screen */
+let queueScroll = 0;
+const STATUS_GROUP = {all: () => true, new: a => a.status === 'new', working: a => a.status === 'investigating' || a.status === 'escalated',
+  closed: a => a.status === 'closed', high: a => a.severity === 'high' && a.status !== 'closed'};
+
+// Information, not incidents: a quiet agent and an ordinary approved command are kept as events (Agents page,
+// each PC's history), and older tickets of those kinds are hidden here as well.
+const infoOnly = a => a.rule_id === 'agent-silent' || (a.rule_id === 'command-run' && a.severity === 'info');
+async function drawQueue(root, selected){
+  const [every, agents] = await Promise.all([api('/api/alerts', {limit:500}), api('/api/agents')]);
+  const all = every.filter(a => !infoOnly(a));
+  const nicks = Object.fromEntries(agents.filter(g => g.host && g.nick).map(g => [g.host, g.nick]));
+  const list = $(root,'#inc-list');
+  if(!list) return [];
+  const q = incFilter.search.toLowerCase();
+  const shown = all.filter(a => STATUS_GROUP[incFilter.status](a)
+      && (!q || (a.message + a.host + (nicks[a.host] || '') + a.rule_id).toLowerCase().includes(q)))
+    .sort((x,y) => (x.status === 'closed') - (y.status === 'closed'));
+  list.innerHTML = shown.map(a => `<a class="ticket-row ${String(a.id) === String(selected) ? 'selected' : ''}" href="#alert/${a.id}">
+      <div class="side">${sevBadge(a.severity)}<span class="mono">#${a.id}</span></div>
+      <div><b>${escapeHtml(a.message)}</b>
+        <div class="muted">${fmtTs(a.last_ts || a.ts).slice(5,16)} · ${escapeHtml(nicks[a.host] || a.host)} · ${a.count}× ${statusPill(a.status)}</div></div></a>`).join('')
+    || '<div class="empty">No tickets match.</div>';
+  $(root,'#inc-count').textContent = `${shown.length} ticket(s)`;
+  root.querySelectorAll('#inc-chips .chip').forEach(c => c.classList.toggle('active', c.dataset.v === incFilter.status));
+  return shown;
+}
+
+async function buildSplit(root, selected){
+  root.innerHTML = document.getElementById('tpl-incidents').innerHTML;
+  $(root,'#inc-search').value = incFilter.search;
+  $(root,'#inc-search').oninput = (e) => { incFilter.search = e.target.value; drawQueue(root, selected); };
+  $(root,'#inc-chips').onclick = (e) => { const b = e.target.closest('.chip'); if(b){ incFilter.status = b.dataset.v; drawQueue(root, selected); } };
+  const shown = await drawQueue(root, selected);
+  const list = $(root,'#inc-list');
+  list.scrollTop = queueScroll;
+  list.onscroll = () => queueScroll = list.scrollTop;
+  return shown;
+}
+
+/* keep the list fresh without touching the open ticket or anything typed in it */
+setInterval(() => {
+  const main = document.getElementById('main'), [name, arg] = location.hash.slice(1).split('/');
+  if(!menu && (name === 'alert' || name === 'incidents') && $(main,'#inc-list')) drawQueue(main, arg).catch(() => {});
+}, 10000);
+
+pages.incidents = async function(root){
+  const shown = await buildSplit(root);
+  if(shown.length){
+    history.replaceState(null, '', location.pathname + location.search + '#alert/' + shown[0].id);
+    await pages.alert(root, shown[0].id);
+  } else $(root,'#ticket').innerHTML = '<div class="empty">No ticket selected.</div>';
+};
+
+/* Windows logon failure codes, in plain words */
+const LOGON_REASONS = {'0xc000006a':'Wrong password', '0xc0000064':'No such account', '0xc0000234':'Account locked out',
+  '0xc0000072':'Account disabled', '0xc000006f':'Outside allowed hours', '0xc0000070':'Not allowed from that computer',
+  '0xc0000071':'Password expired', '0xc0000193':'Account expired', '0xc0000224':'Password must be changed',
+  '0xc000015b':'This kind of logon is not allowed', '0xc000006d':'Bad user name or password'};
+const LOGON_TYPES = {'2':'At the keyboard', '3':'Over the network', '4':'As a scheduled task', '5':'As a service',
+  '7':'Unlocking the screen', '8':'Over the network, password in clear text', '10':'By Remote Desktop', '11':'At the keyboard, saved credentials'};
+const logonReason = (d) => {
+  const code = [d.sub_status, d.status].map(c => String(c || '').toLowerCase()).find(c => LOGON_REASONS[c]);
+  return code ? `${LOGON_REASONS[code]} (${code})` : '';
+};
+const real = (v) => v && v !== '-' ? v : '';
+const fileName = (p) => String(p || '').split('\\').pop();
+
+pages.alert = async function(main, id){
+  if(!$(main,'#ticket')) await buildSplit(main, id);
+  const root = $(main,'#ticket');
+  main.querySelectorAll('.ticket-row').forEach(r => r.classList.toggle('selected', r.getAttribute('href') === '#alert/' + id));
+  const d = await api('/api/alert', {id});
+  const a = d.alert, t = d.ticket, s = t.subject || {}, user = t.user, pc = t.host;
+  const pcName = pc.nick ? `${pc.nick}'s PC (${a.host})` : a.host;
+  root.innerHTML = document.getElementById('tpl-alert').innerHTML;
+  $(root,'#a-title').innerHTML = `${sevBadge(a.severity)} ${escapeHtml(a.message)} ${statusPill(a.status)}`;
+  $(root,'#a-meta').innerHTML = `Ticket #${a.id} · <span class="mono">${escapeHtml(a.rule_id)}</span>
+    ${d.technique ? `· MITRE <a href="https://attack.mitre.org/techniques/${encodeURIComponent(d.technique).replace('.','/')}/" target="_blank" rel="noopener noreferrer">${escapeHtml(d.technique)}</a>` : ''}
+    · fired ${fmtTs(a.ts)}${a.verdict ? ` · verdict: <b>${escapeHtml(a.verdict)}</b>` : ''}`;
+
+  const isLogon = s.type === 'logon', failed = isLogon && s.outcome === 'failure';
+  const from = [deviceName(s.src_ip), real(s.src_host), real(s.src_ip)].filter(Boolean).join(', ');
+  let text;
+  if(isLogon){
+    text = `${failed ? t.failures || a.count : a.count} ${failed ? 'failed' : 'successful'} logon(s) for ${user || 'an unnamed account'} on ${pcName}${from ? ', coming from ' + from : ''}.`
+      + (logonReason(s) ? ` Reason: ${logonReason(s)}.` : '')
+      + (failed ? (t.success ? ` A successful logon for this account was recorded afterwards, at ${fmtTs(t.success.ts)}: check it.` : ' No successful logon for this account has been recorded since.') : '');
+  } else if(s.type === 'process'){
+    text = `${fileName(s.image)} was started by ${fileName(s.parent) || 'an unknown program'} on ${pcName}${user ? ' as ' + user : ''}${a.count > 1 ? `, ${a.count} times` : ''}.`;
+  } else {
+    text = `${summarize({type: s.type || a.rule_id, data: s})} on ${pcName}${a.count > 1 ? `, ${a.count} times` : ''}.`;
+  }
+  $(root,'#a-summary').textContent = text;
+
+  const fact = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
+  const mono = (v) => v ? `<span class="mono">${escapeHtml(v)}</span>` : '';
+  $(root,'#a-facts').innerHTML = fact('Account', user && userLink(user)) + fact('Computer', hostLink(a.host, pc.nick))
+    + (isLogon ? fact('How', escapeHtml(LOGON_TYPES[s.logon_type] || (s.logon_type ? 'Type ' + s.logon_type : '')))
+        + fact('Coming from', [escapeHtml(real(s.src_host)), real(s.src_ip) && ipLink(s.src_ip)].filter(Boolean).join(' · '))
+        + (failed ? fact('Failure reason', escapeHtml(logonReason(s))) : '') : '')
+    + fact('Program', mono(s.image)) + fact('Started by', mono(s.parent)) + fact('Command', mono((s.cmdline || '').slice(0,500)))
+    + fact('File', mono(s.path))
+    + fact(failed ? 'Failed logons' : 'Events', String(failed ? t.failures || a.count : a.count)) + fact('First', fmtTs(t.first_ts)) + fact('Latest', fmtTs(t.last_ts))
+    + (failed ? fact('Lockout', t.lockout ? fmtTs(t.lockout.ts) : 'None recorded')
+        + fact('Next successful logon', t.success ? fmtTs(t.success.ts) : 'None recorded') : '');
+
+  const hostLogs = logsHash({host: a.host, hours: '168', full: true});
+  const userLogs = logsHash({q: `user:"${user}"`, hours: '168', full: true});
+  $(root,'#a-host').innerHTML = `<h3>${hostLink(a.host, pc.nick)}</h3>
+    <p class="mono muted">${escapeHtml([(pc.ips || []).filter(ip => !ip.includes(':')).join(', '), pc.os].filter(Boolean).join(' · ') || 'No details reported')}</p>
+    ${pc.last_user ? `<p class="muted">Last signed in: ${escapeHtml(pc.last_user)}</p>` : ''}
+    <p><a class="btn" href="#host/${encodeURIComponent(a.host)}">Open PC</a> <a class="btn" href="${hostLogs}">PC logs</a></p>`;
+  $(root,'#a-user-panel').classList.toggle('hidden', !user);
+  if(user) $(root,'#a-user').innerHTML = `<h3>${userLink(user)}</h3>
+    <p class="muted">${pc.known ? (pc.user_is_admin ? 'Administrator on this PC' : 'Not an administrator on this PC') : 'Rights unknown'}</p>
+    <p><a class="btn" href="${userLogs}">User logs</a></p>`;
+
+  /* each indicator with the place to learn more about it */
+  const marks = [];
+  const mark = (kind, value, link) => { if(real(value) && !marks.some(m => m.value === value)) marks.push({kind, value, link}); };
+  mark('User', user, userLogs);
+  mark('Host', a.host, '#host/' + encodeURIComponent(a.host));
+  mark('Address', s.src_ip, '#ip/' + encodeURIComponent(s.src_ip));
+  mark('Program', fileName(s.image), logsHash({q: `"${fileName(s.image)}"`, hours: '168', full: true}));
+  $(root,'#a-iocs').innerHTML = marks.map(m => `<div class="ioc"><span class="kind">${m.kind}</span><code class="mono">${escapeHtml(m.value)}</code><a href="${m.link}">Intel</a></div>`).join('')
+    + d.indicators.map((v,i) => `<div class="ioc"><span class="kind">Public</span><code class="mono">${escapeHtml(v)}</code><button class="btn" data-i="${i}">Check on VirusTotal</button><span></span></div>`).join('');
+  $(root,'#a-iocs').querySelectorAll('button').forEach(b => b.onclick = () => lookupInto(b.nextElementSibling, d.indicators[b.dataset.i]));
+
+  $(root,'#a-rel-title').textContent = `Related events (${t.related.length}${a.count > t.related.length ? ', first and latest' : ''})`;
+  $(root,'#a-alllogs').href = logsHash(user ? {q: `user:"${user}"`, host: a.host, hours: '168', full: true} : {host: a.host, hours: '168', full: true});
+  $(root,'#a-rel-events').innerHTML = t.related.map(e => `<details class="event"><summary>
+      <span class="ts">${fmtTs(e.ts).slice(11)}</span><span class="tag">${escapeHtml(e.type)}</span>
+      <span class="line">${escapeHtml(summarize(e))}</span></summary><pre>${escapeHtml(JSON.stringify(e.data, null, 2))}</pre></details>`).join('')
+    || '<div class="muted">No events kept for this ticket.</div>';
+
+  const save = async (change) => {
+    try { await apiPost('/api/alert', {id: a.id, ...change}); await pages.alert(main, id); await drawQueue(main, id); }
+    catch { $(root,'#a-message').textContent = 'Could not save. Check the connection and try again.'; }
+  };
+  const note = () => { const v = $(root,'#a-note').value.trim(); if(v) save({note: v}); };
+  $(root,'#a-add').onclick = note;
+  $(root,'#a-note').onkeydown = (e) => { if(e.key === 'Enter') note(); };
+  $(root,'#a-notes').innerHTML = d.notes.map(n => `<div class="note"><span class="ts">${fmtTs(n.ts)}</span> ${escapeHtml(n.text)}</div>`).join('')
+    || '<div class="muted">No notes yet.</div>';
+  $(root,'#a-start').classList.toggle('hidden', a.status !== 'new');
+  $(root,'#a-reopen').classList.toggle('hidden', a.status !== 'closed');
+  $(root,'#a-actions').classList.toggle('hidden', a.status === 'closed');
+  $(root,'#a-start').onclick = () => save({status: 'investigating'});
+  $(root,'#a-reopen').onclick = () => save({status: 'investigating', verdict: ''});
+  $(root,'#a-escalate').onclick = () => {
+    const to = $(root,'#a-to').value.trim(), why = $(root,'#a-handoff').value.trim();
+    if(!to || !why){ $(root,'#a-escalate-msg').textContent = 'Fill in who it goes to and the handoff.'; return; }
+    save({status: 'escalated', note: `Escalated to ${to}: ${why}`});
+  };
+  $(root,'#a-close').onclick = () => {
+    const reason = $(root,'#a-reason').value, why = $(root,'#a-closing').value.trim();
+    if(!reason || why.length < 10){ $(root,'#a-close-msg').textContent = 'Choose a reason and write what you checked.'; return; }
+    save({status: 'closed', verdict: reason, note: `Closing note: ${why}`});
+  };
+
+  $(root,'#a-story').innerHTML = storyHtml(d);
+  $(root,'#a-story-panel').classList.toggle('hidden', isLogon);
+  $(root,'#a-events').innerHTML = groupRows(d.events);
+  $(root,'#a-timeline').innerHTML = groupRows(d.timeline);
+  const rel = $(root,'#a-related');
+  rel.innerHTML = d.related.map(r => `<tr class="row click" data-id="${r.id}"><td>${sevBadge(r.severity)}</td>
+    <td>${escapeHtml(r.message)}</td><td>${statusPill(r.status)}</td><td class="ts">${fmtTs(r.ts)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="empty">None.</td></tr>';
+  clickable(rel);
+};
+
+function csv(events){
+  /* a leading quote stops spreadsheet programs running log text as a formula */
+  const cell = (v) => { let s = String(v ?? ''); if(/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g,'""') + '"'; };
+  return ['time_utc,host,type,data', ...events.map(e => [e.ts, e.host, e.type, JSON.stringify(e.data)].map(cell).join(','))].join('\r\n');
+}
+
+pages.logs = async function(root, preset){
+  if(preset){ try { Object.assign(logFilter, {q:'', type:'', host:'', hours:'24', full:true}, JSON.parse(decodeURIComponent(preset))); } catch {} }
+  const hosts = await api('/api/entities');
+  root.innerHTML = document.getElementById('tpl-logs').innerHTML;
+  $(root,'#log-host').innerHTML += hosts.map(h => `<option value="${escapeHtml(h.host)}">${escapeHtml([h.host, h.nick].filter(Boolean).join(' · '))}</option>`).join('');
+  const fields = {q:'#log-search', type:'#log-type', host:'#log-host'};
+  for(const [k, sel] of Object.entries(fields)) $(root,sel).value = logFilter[k];
+  let shown = [], latest = 0, typing = 0;
+  async function load(){
+    const mine = ++latest;
+    clearTimeout(typing);
+    for(const [k, sel] of Object.entries(fields)) logFilter[k] = $(root,sel).value;
+    const mode = () => {
+      $(root,'#log-full').textContent = logFilter.full ? 'Show suspicious only' : 'Show full logs';
+      $(root,'#log-full').classList.toggle('primary', !logFilter.full);
+      root.querySelectorAll('#log-hours .chip').forEach(c => c.classList.toggle('active', c.dataset.h === String(logFilter.hours)));
+    };
+    mode();
+    const {full, q, ...rest} = logFilter;
+    let found;
+    try { found = await api('/api/events', {limit:2000, ...rest, q: full ? q : (q + ' is:flagged').trim()}); }
+    catch { $(root,'#log-count').textContent = 'Search failed.'; return; }
+    if(mine !== latest) return; /* a newer search is already on its way */
+    shown = found;
+    $(root,'#logs-body').dataset.q = q; /* what the list on screen was searched for */
+    /* searching for a program also shows its tree: what started it and what it started */
+    const programs = q.trim() ? shown.filter(e => e.type === 'process').slice(0, 300).map(e => e.id) : [];
+    const trees = programs.length ? await api('/api/chain', {ids: programs.join(',')}).catch(() => []) : [];
+    if(mine !== latest) return;
+    $(root,'#log-tree').classList.toggle('hidden', !trees.length);
+    $(root,'#log-tree').innerHTML = trees.map(t => storyHtml({story: t, alert: {host: t.host}, events: []})).join('<hr style="border:0;border-top:1px solid var(--border);margin:14px 0">');
+    $(root,'#log-count').textContent = shown.length === 2000 ? 'Showing the newest 2000. Narrow the search to see older ones.' : `${shown.length} ${logFilter.full ? 'event(s)' : 'suspicious event(s): ones that are part of an incident'}`;
+    draw();
+    $(root,'#logs-empty').classList.toggle('hidden', shown.length>0);
+    }
+  function draw(){
+    const grouped = $(root,'#log-group').checked;
+    $(root,'#logs-head').innerHTML = '<tr>' + (grouped ? '<th>Count</th><th>First / last</th>' : '<th>Time</th>') + '<th>Host</th><th>Type</th><th>Detail</th></tr>';
+    $(root,'#logs-body').innerHTML = !shown.length ? '' : grouped ? groupRows(groupEvents(shown)) : eventRows(shown);
+  }
+  $(root,'#log-group').onchange = draw;
+  $(root,'#log-go').onclick = load;
+  /* search while typing, so the list never shows results for something else */
+  $(root,'#log-search').oninput = () => {
+    clearTimeout(typing);
+    $(root,'#log-count').textContent = 'searching…';
+    typing = setTimeout(load, 400);
+  };
+  $(root,'#log-search').onkeydown = (e) => { if(e.key==='Enter') load(); };
+  for(const sel of ['#log-type','#log-host']) $(root,sel).onchange = load;
+  $(root,'#log-full').onclick = () => { logFilter.full = !logFilter.full; load(); };
+  $(root,'#log-hours').onclick = (e) => { const b = e.target.closest('.chip'); if(b){ logFilter.hours = b.dataset.h; $(root,'#log-custom').value = ''; load(); } };
+  $(root,'#log-custom').onchange = (e) => { const n = Math.floor(Number(e.target.value)); if(n > 0){ logFilter.hours = String(n); load(); } };
+  $(root,'#log-export').onclick = () => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([csv(shown)], {type:'text/csv'}));
+    link.download = 'logdrift-events.csv';
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+  await load();
+};
+
+pages.lookup = async function(root, preset){
+  const status = await api('/api/status');
+  root.innerHTML = document.getElementById('tpl-lookup').innerHTML;
+  $(root,'#ioc-state').textContent = status.virustotal ? 'VirusTotal key is set on the server.'
+    : 'No VirusTotal key on the server yet. You still get a link to open the result on virustotal.com.';
+  const go = () => { const v = $(root,'#ioc-input').value.trim(); if(v) lookupInto($(root,'#ioc-result'), v); };
+  $(root,'#ioc-go').onclick = go;
+  $(root,'#ioc-input').onkeydown = (e) => { if(e.key==='Enter') go(); };
+  if(preset){ $(root,'#ioc-input').value = decodeURIComponent(preset); go(); }
+};
+
+const hostLink = (host, nick) => host ? `<a href="#host/${encodeURIComponent(host)}">${escapeHtml(host)}</a><span class="nick">${escapeHtml(nick || '')}</span>` : '<span class="muted">not one of ours / unknown</span>';
+/* names for printers and other devices without an agent, learnt by the server */
+let devices = {};
+const loadDevices = () => api('/api/devices').then(d => devices = d).catch(() => {});
+setInterval(loadDevices, 60000);
+const deviceName = (ip) => (devices[ip] && devices[ip].name) || '';
+const ipLink = (ip) => `<a class="mono" href="#ip/${encodeURIComponent(ip)}">${escapeHtml(ip)}</a>${deviceName(ip) ? `<span class="nick">${escapeHtml(deviceName(ip))}</span>` : ''}`;
+const rows = (list, fn, cols, empty) => list && list.length ? list.map(fn).join('') : `<tr><td colspan="${cols}" class="empty">${empty || 'Nothing recorded.'}</td></tr>`;
+const result = (o) => o === 'failure' ? '<span class="sev high">failed</span>' : escapeHtml(o || '');
+
+pages.entities = async function(root){
+  const hosts = await api('/api/entities');
+  root.innerHTML = document.getElementById('tpl-entities').innerHTML;
+  const body = $(root,'#entities-body');
+  $(root,'#entities-empty').classList.toggle('hidden', hosts.length>0);
+  hosts.sort((x,y) => y.risk - x.risk);
+  body.innerHTML = hosts.map((h,i) => `<tr class="row click" data-i="${i}"><td>${named(h.host, h.nick)}</td>
+    <td title="Open incidents from the last 24 hours: high 40, medium 20, low 5 per rule, 100 at most"><span class="sev ${h.risk >= 60 ? 'high' : h.risk >= 20 ? 'medium' : 'low'}">${h.risk}</span></td>
+    <td class="mono">${h.ips.filter(ip => !ip.includes(':')).map(escapeHtml).join('<br>') || '-'}</td><td>${escapeHtml(h.os || '-')}</td>
+    <td>${h.open ? `<span class="sev high">${h.open}</span>` : 0}</td><td>${h.events}</td><td class="ts">${fmtTs(h.last_checkin) || '-'}</td></tr>`).join('');
+  body.querySelectorAll('tr').forEach(tr => tr.onclick = () => location.hash = 'host/' + encodeURIComponent(hosts[tr.dataset.i].host));
+  wireNicknames(body, () => pages.entities(root));
+  await loadDevices();
+  const number = (ip) => ip.split('.').reduce((n, part) => n * 256 + Number(part), 0);
+  const others = Object.entries(devices).filter(([ip, x]) => x.name || x.how !== 'unknown').concat(Object.entries(devices).filter(([ip, x]) => x.how === 'unknown'))
+    .sort((x,y) => (x[1].how === 'unknown') - (y[1].how === 'unknown') || number(x[0]) - number(y[0]));
+  const seen = new Set();
+  const list = $(root,'#devices-body');
+  if(list) list.innerHTML = rows(others.filter(([ip]) => !seen.has(ip) && seen.add(ip)),
+    ([ip, x]) => `<tr class="row"><td><a class="mono" href="#ip/${encodeURIComponent(ip)}">${escapeHtml(ip)}</a></td><td>${escapeHtml(x.name || '-')}</td><td>${escapeHtml(x.how)}</td><td class="mono">${escapeHtml(x.mac || '-')}</td></tr>`, 4);
+};
+
+const hostView = {tab:'tree', hours:'4', problemHours:'0'};
+
+/* what the commonest Windows error numbers mean */
+const PROBLEM_HINTS = {'Application Error|1000':'A program crashed', 'Application Hang|1002':'A program stopped responding',
+  '.NET Runtime|1026':'A .NET program crashed', 'Microsoft-Windows-Kernel-Power|41':'The PC lost power or restarted without shutting down',
+  'EventLog|6008':'The previous shutdown was unexpected', 'Service Control Manager|7031':'A service stopped unexpectedly',
+  'Service Control Manager|7034':'A service stopped unexpectedly', 'Service Control Manager|7000':'A service failed to start',
+  'disk|7':'The disk has a bad block', 'disk|51':'The disk had a read or write problem', 'disk|153':'A disk operation had to be retried',
+  'Ntfs|55':'The file system is damaged', 'Microsoft-Windows-WindowsUpdateClient|20':'A Windows update failed',
+  'Microsoft-Windows-PrintService|372':'A document failed to print', 'Microsoft-Windows-PrintService|808':'A printer driver component failed to load'};
+
+function problemGroups(list){
+  const groups = new Map();
+  for(const e of list){
+    const key = [e.source, e.id, String(e.message).slice(0, 120)].join('|');
+    const g = groups.get(key);
+    if(g){ g.count++; if(e.time > g.time){ g.time = e.time; g.message = e.message; } if(e.time < g.first) g.first = e.time; }
+    else groups.set(key, {...e, count:1, first:e.time});
+  }
+  return [...groups.values()].sort((x,y) => y.time.localeCompare(x.time));
+}
+
+/* which block a line belongs in */
+const PRINT_WORDS = /print|spool|tsprint/i;
+const PROGRAM_WORDS = /\b(outlook|excel|winword|powerpnt|office|msedge|edge|chrome|firefox|opera|teams|onedrive|acrobat|acrord|mstsc|rdp|remote desktop|terminalservices|anydesk|teamviewer|msiinstaller)/i;
+function problemKind(e){
+  if(/PrintService/i.test(e.log) || PRINT_WORDS.test(e.source + ' ' + e.message)) return 'print';
+  if(/RDPClient/i.test(e.log)) return 'program';
+  if(['Application Error|1000','Application Hang|1002','.NET Runtime|1026'].includes(e.source + '|' + e.id)) return 'program';
+  if(e.log === 'Application' && PROGRAM_WORDS.test(e.source + ' ' + e.message)) return 'program';
+  return 'other';
+}
+
+function problemsHtml(r, view){
+  /* a crash is read by two queries; keep one copy of each */
+  const seen = new Set();
+  const all = [].concat(r.events || []).filter(e => { const k = e.log + e.time + e.id + e.message; return !seen.has(k) && seen.add(k); });
+  const since = view.hours ? new Date(Date.now() - view.hours * 3600000).toISOString().slice(0,19) : '';
+  const q = view.q.trim().toLowerCase();
+  const events = all.filter(e => e.time >= since && (!q || (e.source + ' ' + e.message).toLowerCase().includes(q)));
+  const of = (kind) => events.filter(e => problemKind(e) === kind);
+  const lines = (found) => found.length ? problemGroups(found).map(g => {
+      const hint = PROBLEM_HINTS[g.source + '|' + g.id] || (/RDPClient/i.test(g.log) ? 'Remote Desktop' : '');
+      return `<details class="event problem"><summary><span class="ts">${fmtTs(g.time).slice(5,16)}</span><span class="tag">${g.count}×</span>
+        <span class="line">${escapeHtml(hint ? hint + ': ' : g.source + ': ')}${escapeHtml(String(g.message).replace(/\s+/g,' ').slice(0,200))}</span></summary>
+        <pre>${escapeHtml(g.message)}\n\n${escapeHtml(g.source)}, event ${g.id}, ${g.log} log${g.count > 1 ? ', first seen ' + fmtTs(g.first) : ''}</pre></details>`;
+    }).join('') : `<div class="muted">Nothing recorded ${view.hours || q ? 'for this time and search' : 'in the last 7 days'}.</div>`;
+  const gb = (n) => (n / 1073741824).toFixed(1) + ' GB';
+  const printers = [].concat(r.printers || []).filter(p => !q || p.name.toLowerCase().includes(q));
+  const bad = printers.filter(p => p.status !== 'None' || p.jobs > 0);
+  const printing = of('print'), programs = of('program'), other = of('other');
+  return `<div class="panel"><h2>Printing (${printing.length})</h2>
+      <p class="muted">Print service: ${escapeHtml(r.spooler || '?')}. ${bad.length ? 'Printers that need attention:' : (q ? 'No matching printer needs attention.' : 'No printer reports a problem or has waiting jobs.')}</p>
+      ${bad.length ? `<table><thead><tr><th>Printer</th><th>Status</th><th>Waiting jobs</th><th>Port</th></tr></thead><tbody>${
+        rows(bad, p => `<tr class="row"><td>${escapeHtml(p.name)}</td><td>${p.status === 'None' ? 'OK' : `<span class="sev medium">${escapeHtml(p.status)}</span>`}</td><td>${p.jobs}</td><td class="mono" title="${escapeHtml(p.port)}">${escapeHtml(String(p.port).slice(0,40))}</td></tr>`, 4)}</tbody></table>` : ''}
+      ${lines(printing)}</div>
+    <div class="panel"><h2>Programs (${programs.length})</h2><p class="muted">Crashes, freezes, and errors from Outlook, Office, browsers, Remote Desktop and similar.</p>${lines(programs)}</div>
+    <div class="panel"><details class="fold" ${q && other.length ? 'open' : ''}><summary>Windows and background messages (${other.length})</summary>${lines(other)}</details></div>
+    <div class="panel"><h2>This PC</h2><dl class="facts">
+      <dt>Free disk space</dt><dd>${[].concat(r.drives || []).map(x => `${escapeHtml(x.name)} ${gb(x.free)} of ${gb(x.size)}${x.free / x.size < 0.1 ? ' <span class="sev high">low</span>' : ''}`).join('<br>')}</dd>
+      <dt>Last started</dt><dd>${fmtTs(r.booted)}</dd></dl></div>`;
+}
+pages.host = async function(root, name){
+  const d = await api('/api/host', {name: decodeURIComponent(name || '')});
+  root.innerHTML = document.getElementById('tpl-host').innerHTML;
+  const inv = d.inventory || {};
+  $(root,'#h-title').innerHTML = named(d.host, d.nick);
+  wireNicknames($(root,'#h-title'), () => pages.host(root, name));
+  const agent = d.agents[0];
+  const online = agent && agent.last_seen && (Date.now() - new Date(agent.last_seen.slice(0,19) + 'Z')) < 5 * 60000;
+  const pill = (v) => v ? `<span class="pill">${escapeHtml(v)}</span>` : '';
+  $(root,'#h-pills').innerHTML = [].concat(d.ips || []).filter(ip => !ip.includes(':')).map(pill).join('') + pill(inv.os)
+    + pill(agent && agent.version && 'agent ' + agent.version) + `<span class="pill ${online ? 'online' : 'offline'}">${online ? 'ONLINE' : 'OFFLINE'}</span>`;
+
+  const drawTab = () => {
+    root.querySelectorAll('#h-tabs button').forEach(b => b.classList.toggle('active', b.dataset.t === hostView.tab));
+    root.querySelectorAll('[data-tab]').forEach(box => box.classList.toggle('hidden', box.dataset.tab !== hostView.tab));
+  };
+  $(root,'#h-tabs').onclick = (e) => { const b = e.target.closest('button'); if(b){ hostView.tab = b.dataset.t; drawTab(); } };
+  drawTab();
+
+  const ask = $(root,'#h-ask'), told = $(root,'#h-ask-msg');
+  let report = null;
+  const drawProblems = () => {
+    hostView.problemHours = $(root,'#h-p-hours').value;
+    $(root,'#h-problems').innerHTML = report ? problemsHtml(report, {hours: Number(hostView.problemHours), q: $(root,'#h-p-find').value})
+      : '<div class="muted">No report fetched yet.</div>';
+  };
+  $(root,'#h-p-hours').value = hostView.problemHours;
+  $(root,'#h-p-hours').onchange = drawProblems;
+  $(root,'#h-p-find').oninput = drawProblems;
+  const showProblems = (p) => {
+    report = p.report;
+    drawProblems();
+    ask.disabled = p.waiting != null;
+    told.textContent = p.waiting != null ? 'Waiting for the PC… usually under a minute.'
+      : p.received ? 'Last report: ' + fmtTs(p.received) : '';
+  };
+  /* keeps looking while the PC is working on it */
+  const follow = async () => {
+    if(!document.body.contains(ask)) return;
+    const p = await api('/api/problems', {host: d.host});
+    showProblems(p);
+    if(p.waiting != null) setTimeout(follow, 4000);
+    else if(ask.dataset.asked && !(p.received > ask.dataset.asked)) told.textContent = 'The PC did not answer. Is it online, with agent 0.7.3 or newer?';
+  };
+  ask.onclick = async () => {
+    ask.dataset.asked = new Date().toISOString().slice(0,19);
+    const r = await apiPost('/api/problems', {host: d.host});
+    if(!r.ok){ told.textContent = r.error; return; }
+    follow();
+  };
+  follow();
+
+  let programs = [];
+  const drawTree = () => {
+    const q = $(root,'#h-find').value.trim().toLowerCase();
+    const found = q ? programs.filter(e => [e.data.image, e.data.cmdline, e.data.user].join(' ').toLowerCase().includes(q)) : programs;
+    $(root,'#h-count').textContent = `${found.length} program start(s)${programs.length >= 2000 ? ', latest 2000 only' : ''}`;
+    $(root,'#h-detail').classList.add('hidden');
+    $(root,'#h-tree').innerHTML = found.length ? processTree(found, q ? () => true : e => !!e.flag)
+      : '<span class="muted">No programs started in this time. Choose a longer period.</span>';
+  };
+  const loadTree = async () => {
+    hostView.hours = $(root,'#h-hours').value;
+    $(root,'#h-tree').innerHTML = '<span class="muted">Loading…</span>';
+    programs = await api('/api/events', {host: d.host, type: 'process', hours: hostView.hours, limit: 2000});
+    drawTree();
+  };
+  /* click a line to read everything about that program */
+  $(root,'#h-tree').onclick = (ev) => {
+    if(ev.target.closest('a')) return;
+    const line = ev.target.closest('li');
+    const e = line && programs.find(x => String(x.id) === line.dataset.ev);
+    if(!e) return;
+    root.querySelectorAll('#h-tree li.sel').forEach(x => x.classList.remove('sel'));
+    line.classList.add('sel');
+    const x = e.data, row = (k, v) => v ? `<dt>${k}</dt><dd class="mono">${v}</dd>` : '';
+    const name = String(x.image || '').split('\\').pop();
+    const box = $(root,'#h-detail');
+    box.classList.remove('hidden');
+    box.innerHTML = `<h2>${escapeHtml(name)}</h2><dl class="facts">${row('Program', escapeHtml(x.image))}${row('Command line', escapeHtml(x.cmdline))}
+      ${row('Started by', escapeHtml(x.parent))}${row('User', userLink(x.user))}${row('Started', fmtTs(e.ts))}${row('Process id', escapeHtml(Number(x.pid) || x.pid))}</dl>
+      <p><a class="btn" href="${logsHash({q:`"${name}"`, host:d.host, hours:'168', full:true})}">Search logs for this program</a></p>`;
+    box.scrollIntoView({block:'nearest'});
+  };
+  $(root,'#h-hours').value = hostView.hours;
+  $(root,'#h-hours').onchange = loadTree;
+  $(root,'#h-find').oninput = drawTree;
+  loadTree();
+  api('/api/events', {host: d.host, type: 'file_change', hours: 168, limit: 300}).then(files => {
+    $(root,'#h-files').innerHTML = rows(files, f => `<tr class="row"><td class="ts">${fmtTs(f.ts)}</td><td>${escapeHtml(f.data.change || 'changed')}</td><td class="mono">${escapeHtml(f.data.path)}</td></tr>`, 3, 'No changes in the watched folders.');
+  });
+
+  $(root,'#h-sub').innerHTML = (d.inventory_time ? `Details as of ${fmtTs(d.inventory_time)}. ` : 'No details collected yet: this PC needs agent 0.3.0 or newer. ')
+    + '<a href="#logs" id="h-logs">See its logs</a>';
+  $(root,'#h-logs').onclick = () => Object.assign(logFilter, {q:'', type:'', host: d.host, hours:'24', full:true});
+  const net = (inv.network || []).map(n => `${escapeHtml(n.name)}: ${[].concat(n.ips || []).filter(ip => !ip.startsWith('fe80')).map(ipLink).join(', ')} <span class="muted">MAC ${escapeHtml(n.mac)} · gateway ${escapeHtml([].concat(n.gateway || []).join(', ') || '-')}</span>`);
+  const fact = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
+  $(root,'#h-facts').innerHTML = fact('Windows', escapeHtml([inv.os, inv.release, inv.build && 'build ' + inv.build].filter(Boolean).join(' · ')))
+    + fact('Domain', escapeHtml(inv.domain)) + fact('Last signed in', escapeHtml(inv.last_user)) + fact('Started', fmtTs(inv.booted))
+    + fact('Network', net.join('<br>')) + fact('Administrators', [].concat(inv.admins || []).map(escapeHtml).join(', '))
+    + fact('Shared folders', [].concat(inv.shares || []).map(s => `${escapeHtml(s.name)} <span class="muted mono">${escapeHtml(s.path)}</span>`).join('<br>') || (inv.shares ? 'None' : ''))
+    + fact('Shared printers', [].concat(inv.printers || []).map(p => `${escapeHtml(p.name)} <span class="muted">shared as ${escapeHtml(p.share || '?')}</span>`).join('<br>') || (inv.printers ? 'None' : ''))
+    + fact('Logon recording', escapeHtml(inv.logon_audit))
+    + fact('Agent', d.agents.map(a => `${escapeHtml(a.name)} v${escapeHtml(a.version || '?')}, last check-in ${fmtTs(a.last_seen)}`).join('<br>'))
+    + fact('Events stored', d.types.map(t => `${escapeHtml(t.type)}: ${t.count}`).join(' · '));
+  $(root,'#h-alerts').innerHTML = rows(d.alerts, a => `<tr class="row click" data-id="${a.id}"><td>${sevBadge(a.severity)}</td><td>${escapeHtml(a.message)}</td><td>${a.count}</td><td>${statusPill(a.status)}</td><td class="ts">${fmtTs(a.last)}</td></tr>`, 5, 'No incidents.');
+  clickable($(root,'#h-alerts'));
+  $(root,'#h-users').innerHTML = rows(d.users, u => `<tr class="row"><td>${userLink(u.user)}</td><td>${result(u.outcome)}</td><td>${u.count}</td><td class="ts">${fmtTs(u.last)}</td></tr>`, 4);
+  $(root,'#h-sources').innerHTML = rows(d.sources, s => `<tr class="row"><td>${ipLink(s.ip)}</td><td>${hostLink(s.from_host)}</td><td>${userLink(s.user)}</td><td>${result(s.outcome)}</td><td>${s.count}</td><td class="ts">${fmtTs(s.last)}</td></tr>`, 6);
+  $(root,'#h-conns').innerHTML = rows(inv.connections, c => `<tr class="row"><td>${escapeHtml(c.process || '?')}</td><td>${ipLink(c.remote_ip)} <span class="muted mono">port ${escapeHtml(c.remote.slice(c.remote.lastIndexOf(':') + 1))}</span></td><td>${c.remote_host ? hostLink(c.remote_host) : ''}</td></tr>`, 3);
+  const apps = inv.apps || [];
+  $(root,'#h-apps-title').textContent = `Installed apps (${apps.length})`;
+  const drawApps = () => {
+    const q = $(root,'#h-app-search').value.toLowerCase();
+    $(root,'#h-apps').innerHTML = rows(apps.filter(a => (a.name + a.publisher).toLowerCase().includes(q)),
+      a => `<tr class="row"><td>${escapeHtml(a.name)}</td><td class="mono">${escapeHtml(a.version)}</td><td>${escapeHtml(a.publisher)}</td><td class="mono">${escapeHtml(a.installed)}</td></tr>`, 4);
+  };
+  $(root,'#h-app-search').oninput = drawApps;
+  drawApps();
+  $(root,'#h-listen-title').textContent = `Open ports (${(inv.listening || []).length})`;
+  $(root,'#h-listen').innerHTML = rows(inv.listening, l => `<tr class="row"><td class="mono">${escapeHtml(l.address)}</td><td>${escapeHtml(l.process || '?')}</td></tr>`, 2);
+};
+
+pages.ip = async function(root, address){
+  const d = await api('/api/ip', {ip: decodeURIComponent(address || '')});
+  root.innerHTML = document.getElementById('tpl-ip').innerHTML;
+  await loadDevices();
+  $(root,'#i-title').textContent = d.ip + (deviceName(d.ip) ? ' · ' + deviceName(d.ip) : '');
+  if(!d.owner){
+    const known = devices[d.ip] || {};
+    $(root,'#i-title').insertAdjacentHTML('afterend', `<div class="toolbar"><input id="i-name" maxlength="60" placeholder="Name this device">
+      <button class="btn" id="i-save">Save name</button><span class="muted">${escapeHtml([known.how && 'Name from: ' + known.how, known.mac && 'MAC ' + known.mac].filter(Boolean).join(' · '))}</span></div>`);
+    $(root,'#i-name').value = known.how === 'named by you' ? known.name : '';
+    $(root,'#i-save').onclick = async () => {
+      await apiPost('/api/device', {ip: d.ip, name: $(root,'#i-name').value});
+      await pages.ip(root, address);
+    };
+  }
+  $(root,'#i-sub').innerHTML = d.owner ? `This is ${hostLink(d.owner, d.nicks[d.owner])}.`
+    : d.public ? 'A public internet address.' : 'A local address that no installed agent has reported.';
+  $(root,'#i-vt-panel').classList.toggle('hidden', !d.public);
+  $(root,'#i-vt').onclick = () => lookupInto($(root,'#i-vt-out'), d.ip);
+  $(root,'#i-logons').innerHTML = rows(d.logons, l => `<tr class="row"><td>${hostLink(l.host, d.nicks[l.host])}</td><td>${userLink(l.user)}</td><td>${result(l.outcome)}</td><td>${l.count}</td><td class="ts">${fmtTs(l.first)}</td><td class="ts">${fmtTs(l.last)}</td></tr>`, 6);
+  $(root,'#i-conns').innerHTML = rows(d.connections, c => `<tr class="row"><td>${hostLink(c.host, d.nicks[c.host])}</td><td>${escapeHtml(c.process)}</td><td class="mono">${escapeHtml(c.remote)}</td><td class="ts">${fmtTs(c.seen)}</td></tr>`, 4);
+};
+
+pages.agents = async function(root){
+  const agents = await api('/api/agents');
+  root.innerHTML = document.getElementById('tpl-agents').innerHTML;
+  $(root,'#agents-empty').classList.toggle('hidden', agents.length>0);
+  $(root,'#agents-body').innerHTML = agents.map(a => {
+    const online = a.last_seen && (Date.now() - Date.parse(a.last_seen)) < 5*60*1000;
+    return `<tr class="row"><td>${escapeHtml(a.name)}</td>
+      <td>${a.host ? named(a.host, a.nick) : '<span class="muted">not reported yet</span>'}</td>
+      <td><span class="live-dot ${online?'':'stale'}"></span> ${online?'Online':'Not checking in'}</td>
+      <td>${a.enabled ? 'Yes' : 'No'}</td><td class="ts">${fmtTs(a.last_seen) || 'never'}</td></tr>`;
+  }).join('');
+  wireNicknames($(root,'#agents-body'), () => pages.agents(root));
+};
+
+function updateRows(d){
+  return d.agents.filter(a => a.last_seen).map(a => {
+    let state = '<span class="muted">cannot self-update (old agent)</span>';
+    if(a.version){
+      const arch = a.arch === 'x86' ? 'x86' : 'x64';
+      const myVersion = d.release && d.release[arch + '_version'];
+      const offered = d.release && (d.release.target === 'all' || d.release.target === a.name);
+      if((a.update_state || '').startsWith('failed')) state = `<span class="sev high">${escapeHtml(a.update_state)}</span>`;
+      else if(myVersion && a.version === myVersion) state = '<span class="sev low">Up to date</span>';
+      else if(offered && myVersion) state = '<span class="sev medium">Waiting</span>';
+      else state = '<span class="muted">Not pushed</span>';
+    }
+    return `<tr class="row"><td>${escapeHtml(a.name)}</td><td>${escapeHtml(a.host || '')}<span class="nick">${escapeHtml(a.nick || '')}</span></td>
+      <td class="mono">${escapeHtml(a.version || '-')}${a.arch === 'x86' ? ' <span class="muted">(32-bit)</span>' : ''}</td><td>${state}</td><td class="ts">${fmtTs(a.last_seen)}</td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="empty">No agents have checked in.</td></tr>';
+}
+
+pages.updates = async function(root){
+  const d = await api('/api/updates');
+  /* on the timer only the status table is refreshed, so typing is not lost */
+  if($(root,'#u-agents')){ $(root,'#u-agents').innerHTML = updateRows(d); return; }
+  root.innerHTML = document.getElementById('tpl-updates').innerHTML;
+  $(root,'#u-nopw').classList.toggle('hidden', d.password_set);
+  $(root,'#u-target').innerHTML = '<option value="">Choose a PC…</option>' + d.agents.filter(a => a.version).map(a =>
+    `<option value="${escapeHtml(a.name)}">${escapeHtml([a.name, a.host, a.nick].filter(Boolean).join(' · '))}</option>`).join('')
+    + '<option value="all">All PCs</option>';
+  $(root,'#u-release').textContent = d.release ?
+    `Published: x64 ${d.release.x64_version || '—'}, x86 ${d.release.x86_version || '—'}. ` + (d.release.target ? `Pushed to: ${d.release.target}.` : 'Not pushed yet.')
+    : 'No new version has been published.';
+  const current = (d.settings && d.settings.values) || {};
+  const off = current.disabled || [];
+  $(root,'#u-types').innerHTML = d.event_types.map(t => `<label><input type="checkbox" value="${t}" ${off.includes(t)?'':'checked'}> ${t}</label>`).join('');
+  if(current.interval) $(root,'#u-interval').value = current.interval;
+  if(current.process_logging != null) $(root,'#u-proc').value = current.process_logging ? 'on' : 'off';
+  $(root,'#u-agents').innerHTML = updateRows(d);
+  const push = async (what) => {
+    const message = $(root,'#u-message'), target = $(root,'#u-target').value;
+    if(!target){ message.textContent = 'Choose which PC to send to.'; return; }
+    const proc = $(root,'#u-proc').value;
+    const settings = {
+      interval: Number($(root,'#u-interval').value),
+      disabled: [...root.querySelectorAll('#u-types input:not(:checked)')].map(i => i.value),
+      process_logging: proc ? proc === 'on' : null,
+    };
+    try {
+      const r = await apiPost('/api/push', {what, target, settings, password: $(root,'#u-password').value});
+      message.textContent = r.ok ? `Sent to ${target}. PCs pick it up within a few minutes.` : r.error;
+      if(r.ok){ $(root,'#u-password').value = ''; $(root,'#u-agents').innerHTML = updateRows(await api('/api/updates')); }
+    } catch { message.textContent = 'Could not reach the server.'; }
+  };
+  $(root,'#u-push-version').onclick = () => push('version');
+  $(root,'#u-push-settings').onclick = () => push('settings');
+};
+
+const RULE_FIELDS = {
+  logon: ['outcome','user','domain','logon_type','src_ip'], process: ['image','cmdline','parent','user'], posh: ['script','path'],
+  new_user: ['user','by'], group_change: ['user','group','by'], scheduled_task: ['task_name','by'],
+  service_install: ['service_name','image','start_type'], account_lockout: ['user','caller'],
+  file_change: ['path','change'], dns: ['query','image'],
+};
+pages.analytics = async function(root){
+  const [rules, exceptions, hosts] = await Promise.all([api('/api/rules'), api('/api/exceptions'), api('/api/entities')]);
+  root.innerHTML = document.getElementById('tpl-analytics').innerHTML;
+  const message = $(root,'#r-message');
+  const options = (list) => list.map(v => `<option>${v}</option>`).join('');
+  $(root,'#r-type').innerHTML = options(Object.keys(RULE_FIELDS));
+  const addCondition = (preset) => {
+    const row = document.createElement('div');
+    row.className = 'toolbar cond';
+    row.innerHTML = `<select class="c-field">${options(RULE_FIELDS[$(root,'#r-type').value])}</select>
+      <select class="c-op"><option value="contains">contains</option><option value="not contains">does not contain</option><option value="equals">is exactly</option><option value="not equals">is not</option><option value="startswith">starts with</option><option value="endswith">ends with</option></select>
+      <input class="c-value wide" maxlength="300" placeholder="value"><button class="btn c-remove">Remove</button>`;
+    row.querySelector('.c-remove').onclick = () => row.remove();
+    $(root,'#r-conditions').append(row);
+    if(preset){
+      const op = ['contains','equals','startswith','endswith'].find(o => preset[o] != null) || 'contains';
+      row.querySelector('.c-field').value = preset.field;
+      row.querySelector('.c-op').value = (preset.not ? 'not ' : '') + op;
+      row.querySelector('.c-value').value = [].concat(preset[op] ?? '').join('|');
+      row.dataset.all = preset.all ? '1' : '';
+    }
+  };
+  const groupOptions = () => $(root,'#r-group').innerHTML = '<option value="">computer</option>' + RULE_FIELDS[$(root,'#r-type').value].map(f => `<option>${f}</option>`).join('');
+  $(root,'#r-type').onchange = () => { $(root,'#r-conditions').innerHTML = ''; addCondition(); groupOptions(); };
+  groupOptions();
+  $(root,'#r-more').onclick = () => addCondition();
+  addCondition();
+
+  const rule = () => ({
+    description: $(root,'#r-name').value, severity: $(root,'#r-sev').value, type: $(root,'#r-type').value, host: $(root,'#r-host').value,
+    count: Number($(root,'#r-count').value), minutes: Number($(root,'#r-minutes').value),
+    group_by: $(root,'#r-group').value ? [$(root,'#r-group').value] : [], technique: $(root,'#r-technique').value,
+    conditions: [...root.querySelectorAll('.cond')].map(r => {
+      const op = r.querySelector('.c-op').value.split(' '), parts = r.querySelector('.c-value').value.split('|').filter(Boolean);
+      return {field: r.querySelector('.c-field').value, [op[op.length-1]]: parts, not: op[0] === 'not', all: !!r.dataset.all};
+    }),
+  });
+  $(root,'#r-import').onclick = async () => {
+    try {
+      const r = await apiPost('/api/rules', {action:'sigma', yaml: $(root,'#r-sigma').value});
+      if(r.error){ message.textContent = r.error; message.scrollIntoView({block:'center'}); return; }
+      $(root,'#r-mode').value = 'rule'; $(root,'#r-mode').onchange();
+      $(root,'#r-name').value = r.description; $(root,'#r-sev').value = r.severity; $(root,'#r-type').value = r.type;
+      $(root,'#r-type').onchange(); $(root,'#r-technique').value = r.technique || '';
+      $(root,'#r-conditions').innerHTML = ''; r.conditions.forEach(c => addCondition(c));
+      message.textContent = 'Imported. Test it, then save it with the password.';
+      message.scrollIntoView({block:'center'});
+    } catch { message.textContent = 'Could not reach the server.'; }
+  };
+  /* a test does not need a name yet */
+  $(root,'#r-test').onclick = async () => {
+    $(root,'#r-examples').innerHTML = '';
+    try {
+      const r = await apiPost('/api/rules', {action:'test', rule: {...rule(), description: rule().description || 'test'}});
+      if(r.error){ message.textContent = r.error; return; }
+      message.textContent = `Would have matched ${r.matched} of ${r.checked} ${$(root,'#r-type').value} event(s).` + (r.matched > 50 ? ' That is a lot: consider narrowing it.' : '');
+      if(r.examples.length) $(root,'#r-examples').innerHTML = `<table><tbody>${eventRows(r.examples)}</tbody></table>`;
+    } catch { message.textContent = 'Could not reach the server.'; }
+  };
+  const change = async (body) => {
+    try {
+      const r = await apiPost('/api/rules', {...body, password: $(root,'#r-password').value});
+      if(r.ok) return pages.analytics(root);
+      message.textContent = r.error;
+    } catch { message.textContent = 'Could not reach the server.'; }
+  };
+  $(root,'#r-save').onclick = () => change({action: $(root,'#r-mode').value === 'exception' ? 'add-exception' : 'add', rule: rule()});
+  $(root,'#r-host').innerHTML = '<option value="">Choose a computer…</option>' + hosts.map(h => `<option value="${escapeHtml(h.host)}">${escapeHtml([h.host, h.nick].filter(Boolean).join(' · '))}</option>`).join('');
+  $(root,'#r-mode').onchange = () => {
+    const exception = $(root,'#r-mode').value === 'exception';
+    $(root,'#r-host-label').classList.toggle('hidden', !exception);
+    $(root,'#r-sev-label').classList.toggle('hidden', exception);
+    $(root,'#r-counting').classList.toggle('hidden', exception);
+  };
+
+  const body = $(root,'#rules-body');
+  $(root,'#rules-empty').classList.toggle('hidden', rules.length>0);
+  const words = (c) => `${c.field} ${c.not ? 'not ' : ''}${c.contains != null ? 'contains' : c.startswith != null ? 'starts with' : c.endswith != null ? 'ends with' : 'is'} "${[].concat(c.contains ?? c.equals ?? c.startswith ?? c.endswith).join('" or "')}"`;
+  const looksFor = (r) => ((r.conditions || []).map(words).join(' and ') || 'every event of this type')
+    + (r.count > 1 ? `, ${r.count} times in ${r.minutes} min` : '')
+    + (r.after ? `, after ${r.after.count > 1 ? r.after.count + ' × ' : ''}${r.after.type} ${(r.after.conditions || []).map(words).join(' and ')} within ${r.minutes} min` : '')
+    + ((r.group_by || []).length ? ` (per ${r.group_by.join(' + ')})` : '')
+    + ((r.unless || []).length ? `; skipped when ${r.unless.map(group => group.map(words).join(' and ')).join(', or when ')}` : '');
+  body.innerHTML = [...rules].sort((a,b) => b.custom - a.custom).map(r => `<tr class="row"><td>${sevBadge(r.severity)}</td>
+    <td>${escapeHtml(r.description)}${r.custom ? ' <span class="count">yours</span>' : ''}${r.technique ? ` <span class="mono">${escapeHtml(r.technique)}</span>` : ''}</td><td class="mono">${escapeHtml(r.type)}</td>
+    <td class="mono">${escapeHtml(looksFor(r))}</td><td>${r.custom ? `<button class="btn" data-del="${escapeHtml(r.id)}">Delete</button>` : ''}</td></tr>`).join('');
+  $(root,'#x-body').innerHTML = rows(exceptions, x => `<tr class="row"><td>${escapeHtml(x.host)}</td><td>${escapeHtml(x.description)}</td>
+    <td class="mono">${escapeHtml(x.type)}</td><td class="mono">${escapeHtml(looksFor(x))}${x.per_10min ? ` <span class="muted">(quiet only up to ${x.per_10min} in 10 min)</span>` : ''}</td>
+    <td><button class="btn" data-xdel="${escapeHtml(x.id)}">Delete</button></td></tr>`, 5, 'None.');
+  root.querySelectorAll('[data-xdel]').forEach(b => b.onclick = () => {
+    if(!$(root,'#r-password').value){ message.textContent = 'Type the password above, then press Delete again.'; $(root,'#r-password').focus(); return; }
+    change({action:'delete-exception', id: b.dataset.xdel});
+  });
+  body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    if(!$(root,'#r-password').value){ message.textContent = 'Type the password above, then press Delete again.'; $(root,'#r-password').focus(); return; }
+    change({action:'delete', id: b.dataset.del});
+  });
+};
+
+/* ---------------- right-click menu ---------------- */
+const userLink = (u) => u && u !== '-' ? `<a href="${logsHash({q:`user:"${u}"`})}" data-user="${escapeHtml(u)}">${escapeHtml(u)}</a>` : '<span class="muted">-</span>';
+function logsHash(filter){ return '#logs/' + encodeURIComponent(JSON.stringify(filter)); }
+const newTab = (hash) => window.open(location.pathname + location.search + hash, '_blank', 'noopener');
+const copyText = (text) => navigator.clipboard.writeText(text);
+const isPublicIp = (ip) => !/^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|f[cde]|::1)/i.test(ip);
+
+const openBoth = (hash) => [['Open', () => location.hash = hash], ['Open in new tab', () => newTab(hash)]];
+const logsBoth = (label, filter) => [[label, () => location.hash = logsHash(filter)], [label + ' in new tab', () => newTab(logsHash(filter))]];
+
+function hostMenu(host, box){
+  const hash = '#host/' + encodeURIComponent(host);
+  const items = [...openBoth(hash), ...logsBoth('Show its logs', {host}),
+    ['Failed logons on this PC', () => location.hash = logsHash({host, q:'outcome:failure'})]];
+  if(box) items.push(['Edit nickname', () => box.querySelector('.edit')?.click()]);
+  items.push(['Copy computer name', () => copyText(host)]);
+  return {title: host, items};
+}
+function ipMenu(ip){
+  const items = [...openBoth('#ip/' + encodeURIComponent(ip)), ...logsBoth('Search logs for it', {q: ip, hours:'168'})];
+  if(isPublicIp(ip)) items.push(['Threat intel (VirusTotal)', () => location.hash = 'lookup/' + encodeURIComponent(ip)]);
+  items.push(['Copy address', () => copyText(ip)]);
+  return {title: ip, items};
+}
+function userMenu(user){
+  const q = `user:"${user}"`;
+  return {title: 'Account: ' + user, items: [...logsBoth('Show activity', {q}),
+    ['Failed logons for account', () => location.hash = logsHash({q: q + ' outcome:failure', hours:'168'})],
+    ['Successful logons for account', () => location.hash = logsHash({q: q + ' outcome:success', hours:'168'})],
+    ['Copy account name', () => copyText(user)]]};
+}
+function incidentMenu(id){
+  const change = async (status) => { await apiPost('/api/alert', {id: Number(id), status}); route(); };
+  return {title: 'Incident ' + id, items: [...openBoth('#alert/' + id),
+    ['Mark as investigating', () => change('investigating')], ['Close incident', () => change('closed')], ['Reopen', () => change('new')]]};
+}
+
+/* what was right-clicked? the most specific thing wins */
+function menuFor(el){
+  const user = el.closest('[data-user]');
+  if(user) return userMenu(user.dataset.user);
+  const link = el.closest('a[href^="#ip/"], a[href^="#host/"], a[href^="#alert/"]');
+  if(link){
+    const [kind, value] = link.getAttribute('href').slice(1).split('/');
+    return kind === 'ip' ? ipMenu(decodeURIComponent(value)) : kind === 'host' ? hostMenu(decodeURIComponent(value)) : incidentMenu(value);
+  }
+  const code = el.closest('.ioc code');
+  if(code) return {title: code.textContent, items: [['Threat intel (VirusTotal)', () => location.hash = 'lookup/' + encodeURIComponent(code.textContent)],
+    ...logsBoth('Search logs for it', {q: code.textContent, hours:'168'}), ['Copy', () => copyText(code.textContent)]]};
+  const row = el.closest('tr');
+  const box = el.closest('.named') || row?.querySelector('.named');
+  if(box) return hostMenu(box.dataset.host, box);
+  if(row?.dataset.id) return incidentMenu(row.dataset.id);
+  return null;
+}
+
+let menu = null;
+const closeMenu = () => { menu?.remove(); menu = null; };
+document.addEventListener('contextmenu', (e) => {
+  closeMenu();
+  /* keep the browser's own menu where it is needed for copy and paste */
+  if(e.target.closest('input, textarea, pre') || String(getSelection())) return;
+  const found = menuFor(e.target);
+  if(!found) return;
+  e.preventDefault();
+  menu = document.createElement('div');
+  menu.className = 'menu';
+  const head = document.createElement('div');
+  head.className = 'head';
+  head.textContent = found.title;
+  menu.append(head);
+  for(const [label, action] of found.items){
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = (ev) => { ev.stopPropagation(); closeMenu(); action(); };
+    menu.append(b);
+  }
+  document.body.append(menu);
+  menu.style.left = Math.max(4, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + 'px';
+  menu.style.top = Math.max(4, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + 'px';
+});
+document.addEventListener('click', closeMenu);
+document.addEventListener('keydown', (e) => { if(e.key === 'Escape') closeMenu(); });
+addEventListener('hashchange', closeMenu);
+document.addEventListener('scroll', closeMenu, true);
+
+/* ---------------- what happened, in plain words ---------------- */
+const exe = (p) => String(p || '?').split('\\').pop();
+function storyHtml(d){
+  const s = d.story || {chain:[], hits:[], lookups:[], logons:[]}, a = d.alert, host = a.host;
+  const line = (html) => `<p style="margin:0 0 8px">${html}</p>`;
+  const on = `on <a href="#host/${encodeURIComponent(host)}">${escapeHtml(host)}</a>`;
+  let out = '';
+  const logons = d.events.filter(g => g.type === 'logon');
+  if(logons.length){
+    const by = new Map();
+    for(const g of logons){
+      const k = (g.data.user || '?') + '|' + (g.data.src_ip || '-') + '|' + g.data.outcome;
+      const x = by.get(k) || {user:g.data.user, ip:g.data.src_ip, outcome:g.data.outcome, count:0, first:g.first, last:g.last};
+      if(g.data.src_host && g.data.src_host !== '-') x.pc = g.data.src_host;
+      x.count += g.count; if(g.first < x.first) x.first = g.first; if(g.last > x.last) x.last = g.last; by.set(k, x);
+    }
+    out += [...by.values()].slice(0,10).map(x => line(`<b>${x.count}</b> ${x.outcome === 'failure' ? 'failed' : 'successful'} logon(s) ${on} for account ${userLink(x.user)}`
+      + (x.pc ? ` from the computer calling itself <b>${escapeHtml(x.pc)}</b>` : '')
+      + (x.ip && x.ip !== '-' ? ` ${x.pc ? 'at' : 'from'} <a class="mono" href="#ip/${encodeURIComponent(x.ip)}">${escapeHtml(x.ip)}</a>` : '') + `, ${fmtTs(x.first)} to ${fmtTs(x.last)}.`)).join('');
+    out += (s.logons || []).slice(0,10).map(x => line(x.successes
+      ? `<span class="sev high">Got in:</span> ${escapeHtml(x.user)} logged on successfully from ${escapeHtml(x.ip)} ${x.successes} time(s), last ${fmtTs(x.last)}.`
+      : `<span class="sev low">Did not get in:</span> no successful logon recorded for ${escapeHtml(x.user)} from ${escapeHtml(x.ip)}.`)).join('');
+  }
+  if(s.chain.length){
+    const hit = s.chain.find(e => s.hits.includes(e.id));
+    if(hit) out += line(`<b>${escapeHtml(exe(hit.data.image))}</b> was started by <b>${escapeHtml(exe(hit.data.parent))}</b>, as ${userLink(hit.data.user)} ${on}, at ${fmtTs(hit.ts)}.`);
+    out += `<div class="tree">${processTree(s.chain, e => s.hits.includes(e.id))}</div>`;
+  } else {
+    const other = d.events.filter(g => g.type !== 'logon').slice(0,5);
+    out += other.map(g => g.type === 'posh'
+      ? line(`PowerShell ran this ${on} at ${fmtTs(g.first)}:`) + `<pre class="mono" style="white-space:pre-wrap;max-height:220px;overflow:auto">${escapeHtml((g.data.script || '').slice(0,1500))}</pre>`
+      : line(`${escapeHtml(summarize(g))} ${on}, ${fmtTs(g.first)}${g.count > 1 ? ` (${g.count} times)` : ''}.`)).join('');
+  }
+  if(s.lookups.length) out += line('<b>Websites those programs looked up:</b>') + s.lookups.map(l => `<div class="mono">${escapeHtml(exe(l.program))} → ${escapeHtml(l.query)}</div>`).join('');
+  return out || '<span class="muted">No detail recorded for this incident.</span>';
+}
+
+/* ---------------- process tree ---------------- */
+/* Windows reuses process ids, so a parent is the latest earlier start of that
+   id whose program name also matches. */
+function processTree(events, isHit = () => false){
+  const ordered = [...events].sort((x,y) => x.ts < y.ts ? -1 : x.ts > y.ts ? 1 : x.id - y.id);
+  const byPid = new Map(), roots = [], missing = new Map();
+  const base = (p) => String(p || '?').split('\\').pop();
+  for(const e of ordered){
+    const d = e.data || {}, node = {e, name: base(d.image), kids: []};
+    let parent = byPid.get(d.ppid);
+    if(parent && d.parent && parent.e && parent.e.data.image !== d.parent) parent = null;
+    if(!parent && d.parent){
+      const k = d.ppid + '|' + d.parent;
+      parent = missing.get(k);
+      if(!parent){ parent = {name: base(d.parent), kids: []}; missing.set(k, parent); roots.push(parent); }
+    }
+    (parent ? parent.kids : roots).push(node);
+    if(d.pid) byPid.set(d.pid, node);
+  }
+  const draw = (n) => {
+    const d = n.e && n.e.data;
+    const pid = d && d.pid ? Number(d.pid) || d.pid : '';
+    const text = d ? `<span title="${escapeHtml(d.image)}"><b>${escapeHtml(n.name)}</b></span><span class="dim">${escapeHtml(pid)}</span><span class="dim">${fmtTs(n.e.ts).slice(11)}</span><span class="cmd">${escapeHtml((d.cmdline || d.image || '').slice(0,220))}</span><span class="dim">${userLink(d.user)}</span>`
+      : `<span class="muted">${escapeHtml(n.name)} (started earlier)</span>`;
+    return `<li class="${n.e && isHit(n.e) ? 'hit' : ''}" data-ev="${n.e ? n.e.id : ''}">${text}${n.kids.length ? '<ul>' + n.kids.map(draw).join('') + '</ul>' : ''}</li>`;
+  };
+  return '<ul>' + roots.map(draw).join('') + '</ul>';
+}
+
+/* ---------------- server storage ---------------- */
+const size = (n) => n == null ? '?' : n >= 1073741824 ? (n/1073741824).toFixed(1) + ' GB' : (n/1048576).toFixed(1) + ' MB';
+const percent = (part, whole) => whole ? Math.min(100, part / whole * 100) : 0;
+/* the terminal. A line typed here is only a request: LogDrift Console shows it
+   again and signs it, so this page can never run anything by itself. */
+const term = {shell:'powershell', timer:null};
+/* must match the text the console (signer/src/bin/console.rs) recognises as the
+   isolate / un-isolate actions, so it can show the special warning there too */
+const ISOLATE_TEXT = "$ErrorActionPreference = 'Stop'; $d = Join-Path $env:ProgramData 'LogDrift'; $snap = Join-Path $d 'firewall-before-isolation.wfw'; $flag = Join-Path $d 'isolated.flag'; function N { & netsh.exe @args | Out-Null; if ($LASTEXITCODE -ne 0) { throw ('netsh failed: ' + ($args -join ' ')) } }; function B { $b = [bool](@(Get-NetFirewallProfile -ErrorAction SilentlyContinue) | Where-Object { $_.DefaultOutboundAction -eq 'Block' }); if (-not $b) { $b = [bool]((& netsh.exe advfirewall show allprofiles firewallpolicy) -match 'BlockOutbound') }; $b }; if ((Test-Path $flag) -and (B)) { 'Already isolated. The snapshot taken when it was first isolated was left untouched.'; return }; New-Item -ItemType Directory -Force $d | Out-Null; & icacls.exe $d /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null; N advfirewall export $snap; try { N advfirewall firewall set rule name=all new enable=no; N advfirewall firewall add rule name=LogDrift-Isolate-Allow dir=out action=allow 'program=C:\\Program Files\\LogDriftAgent\\logdriftagent.exe' remoteip=10.0.0.20 remoteport=8443 protocol=TCP profile=any; N advfirewall firewall add rule name=LogDrift-Isolate-DHCP-Out dir=out action=allow protocol=UDP localport=68 remoteport=67 profile=any; N advfirewall firewall add rule name=LogDrift-Isolate-DHCP-In dir=in action=allow protocol=UDP localport=68 remoteport=67 profile=any; N advfirewall set allprofiles state on; N advfirewall set allprofiles firewallpolicy 'blockinbound,blockoutbound'; Set-Content $flag (Get-Date -Format s) } catch { & netsh.exe advfirewall import $snap | Out-Null; Remove-Item $flag -ErrorAction SilentlyContinue; throw }; 'Host isolated. A snapshot of the whole firewall was saved first, so Un-isolate puts everything back exactly as it was. Only the LogDrift agent (and the PC address lease) can still talk on the network.'";
+const UNISOLATE_TEXT = "$ErrorActionPreference = 'Stop'; $d = Join-Path $env:ProgramData 'LogDrift'; $snap = Join-Path $d 'firewall-before-isolation.wfw'; $flag = Join-Path $d 'isolated.flag'; function N { & netsh.exe @args | Out-Null; if ($LASTEXITCODE -ne 0) { throw ('netsh failed: ' + ($args -join ' ')) } }; function B { $b = [bool](@(Get-NetFirewallProfile -ErrorAction SilentlyContinue) | Where-Object { $_.DefaultOutboundAction -eq 'Block' }); if (-not $b) { $b = [bool]((& netsh.exe advfirewall show allprofiles firewallpolicy) -match 'BlockOutbound') }; $b }; if ((Test-Path $flag) -and (Test-Path $snap)) { N advfirewall import $snap; Move-Item $snap ($snap + '.restored') -Force; Remove-Item $flag -ErrorAction SilentlyContinue; 'Host un-isolated: the firewall was put back exactly as it was before isolating, from the snapshot.' } elseif (B) { N advfirewall reset; Remove-Item $flag -ErrorAction SilentlyContinue; 'Host un-isolated, but it had been isolated the old way (no snapshot exists), so the firewall was reset to Windows defaults: inbound blocked, outbound allowed. Printing and file sharing should work; an app that added its own rule will add it again when it next runs.' } else { Remove-Item $flag -ErrorAction SilentlyContinue; 'This PC is not isolated, so nothing was changed.' }";
+const online = (agent) => agent && agent.last_seen && (Date.now() - new Date(agent.last_seen.slice(0,19) + 'Z')) < 2 * 60000;
+const canCommand = (agent) => {
+  const [major, minor] = String(agent && agent.version || '0.0').split('.').map(Number);
+  return major > 0 || minor >= 10;
+};
+
+pages.edr = async function(root, name){
+  clearTimeout(term.timer);
+  if(name) return edrHost(root, decodeURIComponent(name));
+  const [agents, hosts] = await Promise.all([api('/api/agents'), api('/api/entities')]);
+  root.innerHTML = document.getElementById('tpl-edr').innerHTML;
+  const known = Object.fromEntries(hosts.map(h => [h.host, h]));
+  $(root,'#e-body').innerHTML = rows(agents.filter(a => a.host), a => {
+    const h = known[a.host] || {ips:[]};
+    return `<tr class="row click" data-host="${escapeHtml(a.host)}"><td>${escapeHtml(a.host)}<span class="nick">${escapeHtml(a.nick || '')}</span></td>
+      <td><span class="pill ${online(a) ? 'online' : 'offline'}">${online(a) ? 'ONLINE' : 'OFFLINE'}</span></td>
+      <td class="mono">${(h.ips || []).filter(ip => !ip.includes(':')).map(escapeHtml).join(', ') || '-'}</td>
+      <td>${escapeHtml(h.os || '-')}</td><td class="mono">${escapeHtml(a.version || '?')}${canCommand(a) ? '' : ' <span class="muted">(update for commands)</span>'}</td></tr>`;
+  }, 5, 'No computers.');
+  $(root,'#e-body').previousElementSibling.querySelector('th:nth-child(4)').textContent = 'Windows';
+  root.querySelectorAll('[data-host]').forEach(tr => tr.onclick = () => location.hash = 'edr/' + encodeURIComponent(tr.dataset.host));
+};
+
+async function edrHost(root, host){
+  const d = await api('/api/host', {name: host});
+  root.innerHTML = document.getElementById('tpl-edr-host').innerHTML;
+  const inv = d.inventory || {}, agent = d.agents[0];
+  $(root,'#t-title').innerHTML = `${escapeHtml(host)}<span class="nick">${escapeHtml(d.nick || '')}</span>`;
+  /* Isolate shows only on a PC that is not isolated, Un-isolate only on one that is. The truth comes from the agent's
+     own heartbeat (a few seconds old) and is re-read every 4 seconds; the inventory is only the starting guess. */
+  const pillsEl = $(root,'#t-pills');
+  const showState = (isolated) => {
+    pillsEl.innerHTML = `<span class="pill ${online(agent) ? 'online' : 'offline'}">${online(agent) ? 'ONLINE' : 'OFFLINE'}</span>`
+      + (isolated ? '<span class="pill isolated">ISOLATED</span>' : '');
+    $(root,'#t-unisolate').classList.toggle('hidden', !isolated);
+    $(root,'#t-isolate').classList.toggle('hidden', !!isolated);
+  };
+  showState(!!inv.isolated);
+  const watchState = async () => {
+    if(!document.body.contains(pillsEl)) return;
+    try { const s = await api('/api/host-state', {name: host}); if(s.live) showState(s.isolated); } catch {}
+    setTimeout(watchState, 4000);
+  };
+  setTimeout(watchState, 2000);
+  $(root,'#t-iso-host').textContent = $(root,'#t-uniso-host').textContent = d.nick || host;
+  const sendFixed = async (text) => {
+    await apiPost('/api/terminal/want', {host});
+    const now = await api('/api/terminal', {host});
+    if(!now.console.open) location.href = 'logdrift://open';
+    const r = await apiPost('/api/terminal', {host, shell: 'powershell', text});
+    if(!r.ok) alert(r.error);
+    $(root,'#t-isolate-warn').classList.add('hidden');
+    $(root,'#t-unisolate-warn').classList.add('hidden');
+    $(root,'#t-term').classList.remove('hidden');
+    clearTimeout(term.timer);
+    refresh();
+  };
+  $(root,'#t-isolate').onclick = () => { $(root,'#t-iso-confirm').value = ''; $(root,'#t-isolate-warn').classList.remove('hidden'); };
+  $(root,'#t-iso-cancel').onclick = () => $(root,'#t-isolate-warn').classList.add('hidden');
+  $(root,'#t-iso-go').onclick = () => {
+    if($(root,'#t-iso-confirm').value.trim().toUpperCase() !== 'ALLOW') return;
+    sendFixed(ISOLATE_TEXT);
+  };
+  $(root,'#t-unisolate').onclick = () => $(root,'#t-unisolate-warn').classList.remove('hidden');
+  $(root,'#t-uniso-cancel').onclick = () => $(root,'#t-unisolate-warn').classList.add('hidden');
+  $(root,'#t-uniso-go').onclick = () => sendFixed(UNISOLATE_TEXT);
+  const fact = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
+  $(root,'#t-facts').innerHTML = fact('Windows', escapeHtml([inv.os, inv.release, inv.build && 'build ' + inv.build].filter(Boolean).join(' · ')))
+    + fact('Address', [].concat(d.ips || []).filter(ip => !ip.includes(':')).map(ipLink).join(', '))
+    + fact('Signed in', escapeHtml(inv.last_user)) + fact('Administrators', [].concat(inv.admins || []).map(escapeHtml).join(', '))
+    + fact('Started', fmtTs(inv.booted)) + fact('Printers', [].concat(inv.net_printers || []).map(p => escapeHtml(p.name + ' at ' + p.address)).join('<br>'))
+    + fact('Agent', agent ? 'v' + escapeHtml(agent.version || '?') + ', last check-in ' + fmtTs(agent.last_seen) : '')
+    + fact('More', `<a href="#host/${encodeURIComponent(host)}">Process tree, problems, network</a>`);
+
+  const panel = $(root,'#t-term'), screen = $(root,'#t-screen'), input = $(root,'#t-input');
+  const showBox = $(root,'#t-show'), showWarn = $(root,'#t-show-warn');
+  showBox.onchange = () => showWarn.classList.toggle('hidden', !showBox.checked);
+  const shells = () => {
+    root.querySelectorAll('[data-shell]').forEach(b => b.classList.toggle('active', b.dataset.shell === term.shell));
+    $(root,'#t-prompt').textContent = term.shell === 'cmd' ? 'CMD>' : 'PS>';
+  };
+  root.querySelectorAll('[data-shell]').forEach(b => b.onclick = () => { term.shell = b.dataset.shell; shells(); input.focus(); });
+  shells();
+  const words = {approve:'waiting for your Approve in the console…', sent:'running…', waiting:'running…', rejected:'rejected, not run',
+    expired:'not approved in time, not run', 'not collected':'the PC did not collect it', refused:'refused by the PC', failed:'finished with an error', done:''};
+  let shown = '';
+  const refresh = async () => {
+    if(!document.body.contains(panel)) return;
+    try {
+      const t = await api('/api/terminal', {host});
+      const ready = t.console.unlocked && canCommand(agent);
+      const opened = ready && input.disabled;
+      input.disabled = !ready;
+      if(opened) input.focus();
+      $(root,'#t-state').textContent = !canCommand(agent) ? 'This PC needs agent 0.10.0 or newer'
+        : t.console.unlocked ? 'Terminal on ' + host : t.console.open ? 'Waiting for key… insert your stick' : 'Waiting for key… open LogDrift Console';
+      const text = t.lines.map(l => `<span class="in">${l.shell === 'cmd' ? 'CMD' : 'PS'}&gt; ${escapeHtml(l.text)}</span>\n`
+        + (words[l.state] ? `<span class="muted">${escapeHtml(words[l.state])}</span>\n` : '')
+        + (l.output ? escapeHtml(l.output.replace(/\s+$/,'')) + '\n' : '')).join('\n');
+      if(text !== shown){ shown = text; screen.innerHTML = text; screen.scrollTop = screen.scrollHeight; }
+    } catch {}
+    term.timer = setTimeout(refresh, 1500);
+  };
+  $(root,'#t-commands').onclick = async () => {
+    panel.classList.remove('hidden');
+    await apiPost('/api/terminal/want', {host});
+    const now = await api('/api/terminal', {host});
+    /* ask Windows to open the console on this laptop */
+    if(!now.console.open) location.href = 'logdrift://open';
+    clearTimeout(term.timer);
+    refresh();
+    input.focus();
+  };
+  input.onkeydown = async (e) => {
+    if(e.key !== 'Enter' || !input.value.trim()) return;
+    const r = await apiPost('/api/terminal', {host, shell: term.shell, text: input.value, show: showBox.checked});
+    if(r.ok) input.value = ''; else $(root,'#t-state').textContent = r.error;
+  };
+
+  const topWatchBtn = $(root,'#t-watch'), topControlBtn = $(root,'#t-control');
+  const setSessionButtons = (active) => { topWatchBtn.disabled = active; topControlBtn.disabled = active; };
+
+  const watchPanel = $(root,'#t-watch-panel'), watchImg = $(root,'#t-watch-img'), watchPlaceholder = $(root,'#t-watch-placeholder');
+  const watchFull = $(root,'#t-watch-full'), watchStop = $(root,'#t-watch-stop'), watchGo = $(root,'#t-watch-go');
+  let watchApproved = false, watchReq = '', watchTimer = null, watchDeadline = 0, watchGen = 0;
+  const watchEnded = (msg) => {
+    watchGen++;
+    $(root,'#t-watch-state').textContent = 'Watch screen — ' + msg;
+    watchStop.classList.add('hidden'); watchGo.classList.remove('hidden');
+    clearTimeout(watchTimer);
+    watchImg.style.display = 'none'; watchFull.classList.add('hidden'); watchPlaceholder.classList.remove('hidden');
+    setSessionButtons(false);
+  };
+  let watchLastFrameAt = 0, watchTicks = 0, watchSeq = 0;
+  const watchScreen = makeScreen(watchImg);
+  const watchPoll = () => {
+    if(!document.body.contains(watchPanel)) return;
+    const myGen = watchGen;
+    if(Date.now() > watchDeadline){ watchEnded('session ended'); return; }
+    // Nothing is fetched, shown or sent until THIS request has been approved in the console. Without this a session that
+    // was still running (or stale pictures) could be shown, and steered, before the approval this click asked for.
+    if(!watchApproved){
+      api('/api/terminal', {host}).then(t => {
+        if(myGen !== watchGen) return;
+        const mine = (t.lines || []).find(l => l.id === watchReq);
+        if(!mine || mine.state === 'approve'){ watchTimer = setTimeout(watchPoll, 900); return; }
+        if(mine.state === 'rejected'){ watchEnded('not approved'); return; }
+        if(mine.state === 'expired'){ watchEnded('the request expired before it was approved'); return; }
+        watchApproved = true;
+        watchPoll();
+      }).catch(() => { if(myGen === watchGen) watchTimer = setTimeout(watchPoll, 1500); });
+      return;
+    }
+    if(watchLastFrameAt && Date.now() - watchLastFrameAt > 5000){ watchEnded('disconnected — the agent stopped responding'); return; }
+    // no frame yet - check every ~1s whether the command itself has already
+    // finished (succeeded, failed, refused, stopped...), so this doesn't sit
+    // on "waiting for the first frame" forever with no way to tell what happened
+    if(!watchLastFrameAt && (++watchTicks % 3) === 0){
+      api('/api/terminal', {host}).then(t => {
+        if(myGen !== watchGen) return;
+        const last = (t.lines || []).filter(l => l.shell === 'watch').pop();
+        if(last && !['approve','sent','waiting'].includes(last.state)){
+          watchEnded((last.output && last.output.trim()) || (last.state === 'done' ? 'finished, but sent no frames' : last.state));
+        }
+      }).catch(() => {});
+    }
+    fetchLiveFrame(host, key, watchSeq).then(async f => {
+      if(myGen !== watchGen) return;
+      if(f.none){ watchTimer = setTimeout(watchPoll, 0); return; }
+      if(f.error){ watchEnded(f.error); return; }
+      if(f.seq) watchSeq = f.seq;
+      await watchScreen.show(f);
+      if(watchScreen.needResync()) watchSeq = 0; // the decoder lost its place: ask again from the last key frame
+      watchImg.style.display = ''; watchPlaceholder.classList.add('hidden');
+      watchFull.classList.remove('hidden'); watchLastFrameAt = Date.now();
+      $(root,'#t-watch-state').textContent = 'Watch screen — live';
+      watchTimer = setTimeout(watchPoll, f.seq ? 0 : 60);
+    }).catch(() => { if(myGen !== watchGen) return; watchTimer = setTimeout(watchPoll, 150); });
+  };
+  watchFull.onclick = () => { (watchImg.requestFullscreen || watchImg.webkitRequestFullscreen)?.call(watchImg); };
+  watchStop.onclick = async () => {
+    await apiPost('/api/terminal/stop-watch', {host});
+    watchEnded('stopping…');
+  };
+  $(root,'#t-watch').onclick = () => {
+    panel.classList.add('hidden');
+    controlPanel.classList.add('hidden');
+    watchPanel.classList.remove('hidden');
+  };
+  watchGo.onclick = async () => {
+    const secs = 900;
+    watchImg.style.display = 'none'; watchPlaceholder.classList.remove('hidden'); watchPlaceholder.textContent = 'Waiting for the first frame…';
+    watchFull.classList.add('hidden');
+    $(root,'#t-watch-state').textContent = 'Watch screen — requesting…';
+    const r = await apiPost('/api/terminal', {host, shell: 'watch', text: String(secs)});
+    if(!r.ok){ $(root,'#t-watch-state').textContent = 'Watch screen — ' + r.error; return; }
+    await apiPost('/api/terminal/want', {host});
+    const now = await api('/api/terminal', {host});
+    if(!now.console.open) location.href = 'logdrift://open';
+    $(root,'#t-watch-state').textContent = 'Watch screen — waiting for approval in the console…';
+    watchGo.classList.add('hidden'); watchStop.classList.remove('hidden');
+    setSessionButtons(true);
+    clearTimeout(watchTimer);
+    watchDeadline = Date.now() + (secs + 15) * 1000;
+    watchLastFrameAt = 0; watchSeq = 0; watchApproved = false; watchReq = r.id;
+    watchPoll();
+  };
+
+  const controlPanel = $(root,'#t-control-panel'), controlImg = $(root,'#t-control-img'), controlPlaceholder = $(root,'#t-control-placeholder');
+  const controlFull = $(root,'#t-control-full'), controlStop = $(root,'#t-control-stop'), controlGo = $(root,'#t-control-go');
+  let controlApproved = false, controlReq = '', controlTimer = null, controlDeadline = 0, controlling = false, pendingEvents = [], flushTimer = null, controlGen = 0;
+  const NAMED_KEYS = {Enter:'{ENTER}', Backspace:'{BACKSPACE}', Tab:'{TAB}', Escape:'{ESC}', Delete:'{DEL}',
+    ArrowLeft:'{LEFT}', ArrowRight:'{RIGHT}', ArrowUp:'{UP}', ArrowDown:'{DOWN}', Home:'{HOME}', End:'{END}',
+    PageUp:'{PGUP}', PageDown:'{PGDN}', F1:'{F1}', F2:'{F2}', F3:'{F3}', F4:'{F4}', F5:'{F5}', F6:'{F6}',
+    F7:'{F7}', F8:'{F8}', F9:'{F9}', F10:'{F10}', F11:'{F11}', F12:'{F12}'};
+  const keyToSendKeys = (e) => {
+    let base = NAMED_KEYS[e.key];
+    if(base === undefined){
+      if(e.key.length !== 1) return null; // Shift, Control, Alt, CapsLock, etc - carried via the flags below instead
+      base = '+^%~(){}[]'.includes(e.key) ? ('{' + e.key + '}') : e.key;
+    }
+    if(e.ctrlKey) base = '^' + base;
+    if(e.altKey) base = '%' + base;
+    return base;
+  };
+  let flushing = false;
+  const flush = async () => {
+    if(flushing) return;
+    flushing = true;
+    try {
+      while(pendingEvents.length && controlling){
+        const batch = pendingEvents; pendingEvents = [];
+        try { await apiPost('/api/control-input', {host, events: batch}); } catch {}
+      }
+    } finally { flushing = false; }
+  };
+  const queueEvent = (ev) => {
+    const last = pendingEvents[pendingEvents.length - 1];
+    if(ev.t === 'move' && last && last.t === 'move') pendingEvents[pendingEvents.length - 1] = ev; // only the newest pointer position matters
+    else pendingEvents.push(ev);
+    if(controlling) flush();
+  };
+  const toRemote = (e) => {
+    const r = controlImg.getBoundingClientRect();
+    return {x: Math.round((e.clientX - r.left) * (controlImg.width / r.width)),
+      y: Math.round((e.clientY - r.top) * (controlImg.height / r.height))};
+  };
+  let lastMove = 0;
+  controlImg.onmousemove = (e) => {
+    if(!controlling) return;
+    const now = Date.now(); if(now - lastMove < 12) return; lastMove = now;
+    queueEvent({t: 'move', ...toRemote(e)});
+  };
+  controlImg.onmousedown = (e) => {
+    if(!controlling) return;
+    e.preventDefault(); controlImg.focus();
+    queueEvent({t: 'move', ...toRemote(e)});
+    queueEvent({t: 'down', b: e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left'});
+  };
+  controlImg.onmouseup = (e) => {
+    if(!controlling) return;
+    e.preventDefault();
+    queueEvent({t: 'up', b: e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left'});
+  };
+  controlImg.oncontextmenu = (e) => { if(controlling) e.preventDefault(); };
+  const typed = (e) => e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey;
+  // Text goes in as keystrokes (Unicode), not through their clipboard: nothing of theirs is overwritten or read.
+  const typeText = (text) => {
+    if(!controlling) return false;
+    [16, 17, 18, 91].forEach(vk => queueEvent({t: 'ku', vk}));   // a held Ctrl would turn the letters into shortcuts
+    let run = '';
+    const put = () => { for(let i = 0; i < run.length; i += 100) queueEvent({t: 'kd', c: run.slice(i, i + 100)}); run = ''; };
+    for(const ch of String(text).slice(0, 20000)){
+      if(ch === '\r') continue;
+      if(ch === '\n' || ch === '\t'){ put(); const vk = ch === '\n' ? 13 : 9; queueEvent({t: 'kd', vk}); queueEvent({t: 'ku', vk}); }
+      else run += ch;
+    }
+    put();
+    return true;
+  };
+  const liveTools = $(root,'#t-live-tools'), pasteBox = $(root,'#t-paste-text'), pasteMsg = $(root,'#t-paste-msg');
+  $(root,'#t-paste-go').onclick = () => {
+    if(!pasteBox.value) return;
+    if(typeText(pasteBox.value)){ pasteMsg.textContent = 'Typed ' + pasteBox.value.length + ' characters there.'; pasteBox.value = ''; }
+    else pasteMsg.textContent = 'Start a control session first.';
+  };
+  controlImg.onkeydown = (e) => {
+    if(!controlling) return;
+    e.preventDefault();
+    if(e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === 'v' || e.key === 'V')){
+      // Ctrl+V types what is on YOUR clipboard into their screen
+      navigator.clipboard.readText().then(t => { if(t) typeText(t); }).catch(() => { pasteMsg.textContent = 'Your browser did not allow reading the clipboard. Paste into the box below instead.'; });
+      return;
+    }
+    if(typed(e)) queueEvent({t: 'kd', c: e.key});      // a letter or symbol: typed as that character
+    else queueEvent({t: 'kd', vk: e.keyCode});         // shortcuts, arrows, Enter, modifiers: as real key presses
+  };
+  controlImg.onkeyup = (e) => {
+    if(!controlling) return;
+    e.preventDefault();
+    if(!typed(e)) queueEvent({t: 'ku', vk: e.keyCode});
+  };
+  controlImg.onblur = () => { if(controlling) [16, 17, 18, 91].forEach(vk => queueEvent({t: 'ku', vk})); }; // never leave a modifier stuck down
+  controlImg.onwheel = (e) => {
+    if(!controlling) return;
+    e.preventDefault();
+    queueEvent({t: 'wheel', d: Math.max(-480, Math.min(480, Math.round(e.deltaY * 1.2)))});
+  };
+  const controlEnded = (msg) => {
+    controlGen++;
+    $(root,'#t-control-state').textContent = 'Take control — ' + msg;
+    controlStop.classList.add('hidden'); controlGo.classList.remove('hidden');
+    controlling = false; pendingEvents = []; clearTimeout(flushTimer); clearTimeout(controlTimer); liveTools.classList.add('hidden');
+    controlImg.style.display = 'none'; controlFull.classList.add('hidden'); controlPlaceholder.classList.remove('hidden');
+    setSessionButtons(false);
+  };
+  let controlLastFrameAt = 0, controlTicks = 0, controlSeq = 0;
+  const controlScreen = makeScreen(controlImg);
+  const controlPoll = () => {
+    if(!document.body.contains(controlPanel)) return;
+    const myGen = controlGen;
+    if(Date.now() > controlDeadline){ controlEnded('session ended'); return; }
+    // Nothing is fetched, shown or sent until THIS request has been approved in the console. Without this a session that
+    // was still running (or stale pictures) could be shown, and steered, before the approval this click asked for.
+    if(!controlApproved){
+      api('/api/terminal', {host}).then(t => {
+        if(myGen !== controlGen) return;
+        const mine = (t.lines || []).find(l => l.id === controlReq);
+        if(!mine || mine.state === 'approve'){ controlTimer = setTimeout(controlPoll, 900); return; }
+        if(mine.state === 'rejected'){ controlEnded('not approved'); return; }
+        if(mine.state === 'expired'){ controlEnded('the request expired before it was approved'); return; }
+        controlApproved = true; controlling = true; flush();
+        controlPoll();
+      }).catch(() => { if(myGen === controlGen) controlTimer = setTimeout(controlPoll, 1500); });
+      return;
+    }
+    if(controlLastFrameAt && Date.now() - controlLastFrameAt > 5000){ controlEnded('disconnected — the agent stopped responding'); return; }
+    if(!controlLastFrameAt && (++controlTicks % 3) === 0){
+      api('/api/terminal', {host}).then(t => {
+        if(myGen !== controlGen) return;
+        const last = (t.lines || []).filter(l => l.shell === 'control').pop();
+        if(last && !['approve','sent','waiting'].includes(last.state)){
+          controlEnded((last.output && last.output.trim()) || (last.state === 'done' ? 'finished, but sent no frames' : last.state));
+        }
+      }).catch(() => {});
+    }
+    fetchLiveFrame(host, key, controlSeq).then(async f => {
+      if(myGen !== controlGen) return;
+      if(f.none){ controlTimer = setTimeout(controlPoll, 0); return; }
+      if(f.error){ controlEnded(f.error); return; }
+      if(f.seq) controlSeq = f.seq;
+      await controlScreen.show(f);
+      if(controlScreen.needResync()) controlSeq = 0;
+      controlImg.style.display = ''; controlPlaceholder.classList.add('hidden');
+      controlFull.classList.remove('hidden'); controlLastFrameAt = Date.now(); liveTools.classList.remove('hidden');
+      $(root,'#t-control-state').textContent = 'Take control — live, click the image to send clicks and typing there';
+      controlTimer = setTimeout(controlPoll, f.seq ? 0 : 100);
+    }).catch(() => { if(myGen !== controlGen) return; controlTimer = setTimeout(controlPoll, 150); });
+  };
+  controlFull.onclick = () => { (controlImg.requestFullscreen || controlImg.webkitRequestFullscreen)?.call(controlImg); };
+  controlStop.onclick = async () => {
+    await apiPost('/api/terminal/stop-watch', {host});
+    controlEnded('stopping…');
+  };
+  $(root,'#t-control').onclick = () => {
+    panel.classList.add('hidden');
+    watchPanel.classList.add('hidden');
+    controlPanel.classList.remove('hidden');
+  };
+  controlGo.onclick = async () => {
+    const secs = 1800;
+    controlImg.style.display = 'none'; controlPlaceholder.classList.remove('hidden'); controlPlaceholder.textContent = 'Waiting for the first frame…';
+    controlFull.classList.add('hidden');
+    $(root,'#t-control-state').textContent = 'Take control — requesting…';
+    const r = await apiPost('/api/terminal', {host, shell: 'control', text: String(secs)});
+    if(!r.ok){ $(root,'#t-control-state').textContent = 'Take control — ' + r.error; return; }
+    await apiPost('/api/terminal/want', {host});
+    const now = await api('/api/terminal', {host});
+    if(!now.console.open) location.href = 'logdrift://open';
+    $(root,'#t-control-state').textContent = 'Take control — waiting for approval in the console…';
+    controlGo.classList.add('hidden'); controlStop.classList.remove('hidden');
+    setSessionButtons(true);
+    clearTimeout(controlTimer);
+    controlDeadline = Date.now() + (secs + 15) * 1000;
+    controlling = false; controlApproved = false; controlReq = r.id;
+    controlLastFrameAt = 0; controlSeq = 0;
+    controlPoll();
+  };
+  // ---- send a file to this PC: upload to the server, then ask for a signed "sendfile" command ----
+  const filePick = $(root,'#t-file-pick'), fileGo = $(root,'#t-file-go'), fileMsg = $(root,'#t-file-msg');
+  fileGo.onclick = async () => {
+    if(!controlling || liveTools.classList.contains('hidden')){ fileMsg.textContent = 'Start controlling this PC first.'; return; }
+    const f = filePick.files[0];
+    if(!f){ fileMsg.textContent = 'Choose a file first.'; return; }
+    if(f.size === 0 || f.size > 50 * 1024 * 1024){ fileMsg.textContent = 'The file must be between 1 byte and 50 MB.'; return; }
+    fileGo.disabled = true;
+    try {
+      fileMsg.textContent = 'Uploading ' + f.name + '…';
+      const up = await (await fetch('/api/file-upload?' + qs({key}), {method: 'POST', body: f})).json();
+      if(!up.ok){ fileMsg.textContent = up.error || 'Upload failed.'; return; }
+      const r = await apiPost('/api/terminal', {host, shell: 'sendfile', text: f.name + '|' + up.size + '|' + up.sha256});
+      if(!r.ok){ fileMsg.textContent = r.error; return; }
+      await apiPost('/api/terminal/want', {host});
+      const now = await api('/api/terminal', {host});
+      if(!now.console.open) location.href = 'logdrift://open';
+      fileMsg.textContent = 'Waiting for your approval in the console…';
+      const started = Date.now();
+      while(document.body.contains(fileMsg) && Date.now() - started < 330000){
+        await new Promise(res => setTimeout(res, 2000));
+        const t = await api('/api/terminal', {host});
+        const mine = (t.lines || []).filter(l => l.id === r.id).pop();
+        if(mine && !['approve','sent','waiting'].includes(mine.state)){
+          fileMsg.textContent = mine.state === 'done' ? (mine.output || 'Sent.') : ('Not sent (' + mine.state + '). ' + (mine.output || ''));
+          return;
+        }
+        if(mine && mine.state === 'sent') fileMsg.textContent = 'Approved. The PC is downloading it…';
+      }
+      fileMsg.textContent = 'Still no answer. Check the Commands list for this PC.';
+    } catch(e) { fileMsg.textContent = 'Could not send: ' + e.message; }
+    finally { fileGo.disabled = false; }
+  };
+}
+
+pages.users = async function(root){
+  const d = await api('/api/settings');
+  root.innerHTML = document.getElementById('tpl-users').innerHTML;
+  const message = $(root,'#u-msg');
+  $(root,'#u-you').textContent = d.you === 'read-only key' ? 'Viewing with the read-only key.' : 'Signed in as ' + d.you + '.';
+  $(root,'#u-signout').onclick = async () => {
+    try { await apiPost('/api/logout', {}); } catch {}
+    sessionStorage.setItem('signedOut', '1');
+    location.href = '/';
+  };
+  $(root,'#u-list').innerHTML = rows(d.users, u => `<tr class="row"><td>${escapeHtml(u.name)}</td>
+    <td>${u.locked ? '<span class="sev high">Locked</span>' : 'OK'}</td><td>${u.code_app ? 'Set up' : '<span class="sev medium">Not set up</span>'}</td><td>${u.fingerprints}</td>
+    <td><button class="btn" data-act="code" data-name="${escapeHtml(u.name)}">Set up code app</button>
+      <button class="btn" data-act="finger" data-name="${escapeHtml(u.name)}">Add this computer's fingerprint</button>
+      <button class="btn" data-act="remove" data-name="${escapeHtml(u.name)}">Remove user</button></td></tr>`, 5, 'Nobody yet. Add yourself below.');
+  const change = async (body, done) => {
+    const master = $(root,'#u-master').value;
+    if(!master){ message.textContent = 'Type your LogDrift password first.'; $(root,'#u-master').focus(); return; }
+    message.textContent = 'working…';
+    try {
+      const r = await apiPost('/api/settings', {...body, password: master});
+      if(!r.ok){ message.textContent = r.error; return; }
+      await pages.users(root);
+      $(root,'#u-msg').textContent = done;
+    } catch { message.textContent = 'Could not reach the server.'; }
+  };
+  $(root,'#u-save').onclick = () => {
+    if($(root,'#u-pw').value !== $(root,'#u-pw2').value){ message.textContent = 'The two passwords differ.'; return; }
+    change({action:'set-user', name: $(root,'#u-name').value, user_password: $(root,'#u-pw').value}, 'Saved. Try it: Sign out, then sign in.');
+  };
+  const send = async (body) => {
+    const master = $(root,'#u-master').value;
+    if(!master){ message.textContent = 'Type your LogDrift password first.'; $(root,'#u-master').focus(); return null; }
+    try {
+      const r = await apiPost('/api/settings', {...body, password: master});
+      if(!r.ok){ message.textContent = r.error; return null; }
+      return r;
+    } catch { message.textContent = 'Could not reach the server.'; return null; }
+  };
+  const redraw = async (words) => {
+    const keep = $(root,'#u-master').value;
+    await pages.users(root);
+    $(root,'#u-master').value = keep;
+    $(root,'#u-msg').textContent = words;
+  };
+  const codeApp = async (name) => {
+    const r = await send({action:'totp-start', name});
+    if(!r) return;
+    $(root,'#u-totp').classList.remove('hidden');
+    $(root,'#u-secret').textContent = r.secret.match(/.{1,4}/g).join(' ');
+    $(root,'#u-code').focus();
+    $(root,'#u-confirm').onclick = async () => {
+      const master = $(root,'#u-master').value;
+      const ok = await apiPost('/api/settings', {action:'totp-confirm', name, code: $(root,'#u-code').value, password: master});
+      if(!ok.ok){ $(root,'#u-totp-msg').textContent = ok.error; return; }
+      await redraw('Code app set up for ' + name + '.');
+    };
+  };
+  const addFinger = async (name) => {
+    if(location.hostname !== 'logdrift.local'){ message.textContent = 'Open LogDrift at https://logdrift.local:8443 to add a fingerprint.'; return; }
+    if(!$(root,'#u-master').value){ message.textContent = 'Type your LogDrift password first.'; return; }
+    const b64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    let made;
+    try {
+      made = await navigator.credentials.create({publicKey: {
+        rp: {id: 'logdrift.local', name: 'LogDrift'}, user: {id: new TextEncoder().encode(name), name, displayName: name},
+        challenge: crypto.getRandomValues(new Uint8Array(32)), pubKeyCredParams: [{type:'public-key', alg:-7}, {type:'public-key', alg:-257}],
+        authenticatorSelection: {authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required'}, timeout: 60000}});
+    } catch(e) { message.textContent = 'The fingerprint was not added: ' + e.message; return; }
+    const r = await send({action:'add-fingerprint', name, id: made.id, key: b64(made.response.getPublicKey()), alg: made.response.getPublicKeyAlgorithm()});
+    if(r) await redraw('Fingerprint added for ' + name + '.');
+  };
+  root.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
+    const name = b.dataset.name;
+    if(b.dataset.act === 'code') codeApp(name);
+    else if(b.dataset.act === 'finger') addFinger(name);
+    else change({action:'delete-user', name}, 'Removed.');
+  });
+};
+
+pages.storage = async function(root){
+  const d = await api('/api/storage');
+  const first = !$(root,'#s-log-bar');
+  if(first) root.innerHTML = document.getElementById('tpl-storage').innerHTML;
+  const show = (id, used, total) => {
+    const p = percent(used, total);
+    $(root,`#s-${id}-text`).textContent = `${size(used)} of ${size(total)} used (${p < 1 && used ? 'under 1' : Math.round(p)}%)`;
+    $(root,`#s-${id}-bar`).style.width = p + '%';
+  };
+  show('log', d.used, d.limit);
+  show('disk', d.disk_total - d.disk_free, d.disk_total);
+  const fact = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  $(root,'#s-facts').innerHTML = fact('Events stored', d.events.toLocaleString()) + fact('Oldest log', fmtTs(d.oldest) || '-')
+    + fact('Arrived last 24 hours', d.events_last_day.toLocaleString() + ' events')
+    + fact('Last clean-up', d.last_cleanup ? `${fmtTs(d.last_cleanup.time)}, removed ${d.last_cleanup.removed} event(s)` : 'nothing has needed deleting');
+  if(!first) return; /* leave the form alone while it is being filled in */
+  $(root,'#s-gb').value = d.max_gb;
+  $(root,'#s-days').value = d.days;
+  root.querySelectorAll('[data-days]').forEach(b => b.onclick = () => $(root,'#s-days').value = b.dataset.days);
+  $(root,'#s-save').onclick = async () => {
+    const message = $(root,'#s-message');
+    try {
+      const r = await apiPost('/api/storage', {password: $(root,'#s-password').value, max_gb: Number($(root,'#s-gb').value), days: Number($(root,'#s-days').value)});
+      message.textContent = r.ok ? 'Saved.' : r.error;
+      if(r.ok){ $(root,'#s-password').value = ''; await pages.storage(root); }
+    } catch { message.textContent = 'Could not reach the server.'; }
+  };
+};
+
+pages.settings = async function(root){
+  const d = await api('/api/settings');
+  root.innerHTML = document.getElementById('tpl-settings').innerHTML;
+  const n = d.notify, message = $(root,'#g-message');
+  $(root,'#g-channel').value = n.channel; $(root,'#g-min').value = n.min_severity; $(root,'#g-chat').value = n.chat_id || '';
+  $(root,'#g-silent').value = n.silent_minutes; 
+  if(n.has_token) $(root,'#g-token').placeholder = 'Token saved. Leave empty to keep it.';
+  if(n.has_webhook) $(root,'#g-webhook').placeholder = 'Address saved. Leave empty to keep it.';
+  if(n.last_error){ $(root,'#g-error').textContent = 'Last notification failed: ' + n.last_error; $(root,'#g-error').classList.remove('hidden'); }
+  $(root,'#g-audit').innerHTML = rows(d.audit, a => `<tr class="row"><td class="ts">${fmtTs(a.ts)}</td><td>${escapeHtml(a.who)}</td><td>${escapeHtml(a.action)}</td><td>${escapeHtml(a.detail)}</td></tr>`, 4, 'No changes recorded yet.');
+  const change = async (body, done) => {
+    message.textContent = 'working…';
+    try {
+      const r = await apiPost('/api/settings', {...body, password: $(root,'#g-password').value});
+      if(!r.ok){ message.textContent = r.error; return; }
+      message.textContent = done;
+      if(body.action !== 'test'){ const keep = $(root,'#g-password').value; await pages.settings(root); $(root,'#g-password').value = keep; $(root,'#g-message').textContent = done; }
+    } catch { message.textContent = 'Could not reach the server.'; }
+  };
+  $(root,'#g-save').onclick = () => change({action:'notify', notify: {channel: $(root,'#g-channel').value, min_severity: $(root,'#g-min').value,
+    token: $(root,'#g-token').value, chat_id: $(root,'#g-chat').value, webhook: $(root,'#g-webhook').value,
+    silent_minutes: Number($(root,'#g-silent').value)}}, 'Saved.');
+  $(root,'#g-test').onclick = () => change({action:'test'}, 'Test message sent.');
+  $(root,'#g-backup').onclick = async () => {
+    message.textContent = 'preparing the backup…';
+    try {
+      const r = await fetch('/api/backup?' + qs({key}), {method:'POST', body: JSON.stringify({password: $(root,'#g-password').value})});
+      if((r.headers.get('content-type') || '').includes('json')){ message.textContent = (await r.json()).error; return; }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await r.blob());
+      link.download = `logdrift-backup-${new Date().toISOString().slice(0,10)}.db`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+      message.textContent = 'Backup downloaded.';
+    } catch { message.textContent = 'Could not reach the server.'; }
+  };
+};
+
+const baseFilter = {days:'7', host:'', onlyNew:false};
+pages.baseline = async function(root){
+  root.innerHTML = document.getElementById('tpl-baseline').innerHTML;
+  $(root,'#b-days').value = baseFilter.days;
+  $(root,'#b-new').checked = baseFilter.onlyNew;
+  let data = {hosts:[]};
+  const tag = (x) => x.new ? ' <span class="sev medium">New</span>' : '';
+  const table = (title, heads, list, row) => `<div class="panel"><details class="fold" ${list.some(x => x.new) ? 'open' : ''}><summary>${title} (${list.length})</summary>
+    <table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows([...list].sort((x,y) => y.count - x.count), row, heads.length)}</tbody></table></details></div>`;
+  const draw = () => {
+    const h = data.hosts.find(x => x.host === $(root,'#b-host').value);
+    if(!h){ $(root,'#b-body').innerHTML = '<div class="empty">Nothing recorded yet.</div>'; return; }
+    baseFilter.host = h.host;
+    baseFilter.onlyNew = $(root,'#b-new').checked;
+    const only = (list) => baseFilter.onlyNew ? (list || []).filter(x => x.new) : (list || []);
+    /* stored hours are UTC; show them as this computer's local hours */
+    const shift = Math.round(-new Date().getTimezoneOffset() / 60);
+    const hours = h.logon_hours_utc.map((_, local) => h.logon_hours_utc[(local - shift + 24) % 24]);
+    const most = Math.max(1, ...hours);
+    const base = (p) => String(p || '?').split('\\').pop();
+    $(root,'#b-body').innerHTML = `<div class="panel"><h2>Summary</h2><dl class="facts">
+        <dt>Events</dt><dd>${Object.entries(h.event_types).map(([k,v]) => `${escapeHtml(k)}: ${v}`).join(' · ')}</dd>
+        <dt>Administrators</dt><dd>${(h.administrators || []).map(escapeHtml).join(', ') || '-'}</dd>
+        <dt>Different programs</dt><dd>${h.programs_total || 0}${(h.programs_total || 0) > h.programs.length ? ` (showing the ${h.programs.length} most used)` : ''}</dd></dl></div>
+      <div class="panel"><h2>Successful logons by hour of day</h2><div style="display:flex;align-items:flex-end;gap:3px;height:70px">
+        ${hours.map((n, i) => `<div title="${i}:00, ${n} logon(s)" style="flex:1;background:var(--series-1);height:${n ? Math.max(4, n / most * 100) : 0}%"></div>`).join('')}</div>
+        <div class="muted" style="display:flex;justify-content:space-between"><span>00:00</span><span>12:00</span><span>23:00</span></div></div>`
+      + table('Accounts that logged on', ['Account','Type','Result','Count','Last'], only(h.accounts),
+          a => `<tr class="row"><td>${userLink(a.user)}${tag(a)}</td><td>${escapeHtml(a.logon_type)}</td><td>${escapeHtml(a.outcome)}</td><td>${a.count}</td><td class="ts">${fmtTs(a.last)}</td></tr>`)
+      + table('Where logons came from', ['Address','Computer name','Result','Count','First seen'], only(h.sources),
+          s => `<tr class="row"><td><a class="mono" href="#ip/${encodeURIComponent(s.ip)}">${escapeHtml(s.ip)}</a>${tag(s)}</td><td>${escapeHtml(s.computer || '-')}</td><td>${escapeHtml(s.outcome)}</td><td>${s.count}</td><td class="ts">${fmtTs(s.first)}</td></tr>`)
+      + table('Programs', ['Program','Started by','Times','First seen'], only(h.programs),
+          p => `<tr class="row"><td title="${escapeHtml(p.image)}"><a href="${logsHash({q:`"${base(p.image)}"`, host:h.host, hours:'168'})}">${escapeHtml(base(p.image))}</a>${tag(p)}<div class="mono">${escapeHtml(p.image)}</div></td><td title="${escapeHtml(p.parent)}">${escapeHtml(base(p.parent))}</td><td>${p.count}</td><td class="ts">${fmtTs(p.first)}</td></tr>`)
+      + table('Services, tasks, users and file changes', ['Kind','Name','Count','First seen'], baseFilter.onlyNew ? [] : (h.changes || []),
+          c => `<tr class="row"><td class="mono">${escapeHtml(c.type)}</td><td>${escapeHtml(c.name || '-')}</td><td>${c.count}</td><td class="ts">${fmtTs(c.first)}</td></tr>`);
+  };
+  const load = async () => {
+    $(root,'#b-body').innerHTML = '<div class="empty">Working it out… this can take a few seconds.</div>';
+    baseFilter.days = $(root,'#b-days').value;
+    try { data = await api('/api/baseline', {days: baseFilter.days}); }
+    catch { $(root,'#b-body').innerHTML = '<div class="empty">Could not load.</div>'; return; }
+    $(root,'#b-host').innerHTML = data.hosts.map(h => `<option value="${escapeHtml(h.host)}">${escapeHtml([h.host, h.nick].filter(Boolean).join(' · '))}</option>`).join('');
+    if(data.hosts.some(h => h.host === baseFilter.host)) $(root,'#b-host').value = baseFilter.host;
+    draw();
+  };
+  $(root,'#b-days').onchange = load;
+  $(root,'#b-host').onchange = draw;
+  $(root,'#b-new').onchange = draw;
+  $(root,'#b-export').onclick = async () => {
+    const message = $(root,'#b-message'), days = $(root,'#b-days').value;
+    message.textContent = 'preparing…';
+    try {
+      const out = await api('/api/export', {days});
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(out)], {type:'application/json'}));
+      link.download = `logdrift-export-${days}d-${new Date().toISOString().slice(0,10)}.json`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+      message.textContent = 'Saved to your Downloads folder.';
+    } catch { message.textContent = 'The export failed.'; }
+  };
+  await load();
+};
+
+/* pages that may safely redraw on a timer; the others would lose what you typed or opened */
+const LIVE = ['overview','entities','agents','updates','storage'];
+async function route(){
+  const [name, arg] = (location.hash || '#overview').slice(1).split('/');
+  const page = pages[name] ? name : 'overview';
+  const nav = page === 'alert' ? 'incidents' : (page === 'host' || page === 'ip') ? 'entities' : page;
+  document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('active', a.dataset.page === nav));
+  const dot = document.getElementById('connDot'), text = document.getElementById('connText');
+  try {
+    await pages[page](document.getElementById('main'), arg);
+    dot.className = 'dot up'; dot.style.background = '';
+    text.textContent = 'connected';
+  } catch (e) {
+    dot.className = 'dot'; dot.style.background = 'var(--critical)';
+    text.textContent = 'could not load: ' + e.message;
+  }
+}
+document.querySelector('.nav a[data-page="logs"]').addEventListener('click', () => Object.assign(logFilter, {q:'', type:'', host:'', hours:'24', full:false}));
+window.addEventListener('hashchange', () => { const m = document.getElementById('main'); m.innerHTML = ''; m.scrollTop = 0; route(); });
+loadDevices().finally(route);
+setInterval(() => { if(!menu && !document.querySelector('.named input') && LIVE.includes((location.hash || '#overview').slice(1))) route(); }, 10000);
+</script>
+</body>
+</html>

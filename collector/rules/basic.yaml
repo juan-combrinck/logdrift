@@ -1,0 +1,249 @@
+# Starter detection rules for LogDrift.
+# Each rule matches one event type plus a list of conditions (all must match).
+# "contains" is a case-insensitive substring match - simple on purpose, so it's
+# easy to read and safe to extend without learning a query language first.
+
+- id: posh-encoded-command
+  technique: T1027
+  description: "PowerShell ran with an encoded/obfuscated command"
+  severity: high
+  type: process
+  conditions:
+    - field: image
+      contains: "powershell"
+    - field: cmdline
+      contains: "-encodedcommand"
+
+- id: posh-download-string
+  technique: T1105
+  description: "PowerShell used IEX/DownloadString (common dropper pattern)"
+  severity: high
+  type: posh
+  conditions:
+    - field: script
+      contains: "downloadstring"
+
+- id: posh-hidden-window
+  technique: T1564.003
+  description: "PowerShell launched with a hidden window"
+  severity: medium
+  type: process
+  conditions:
+    - field: image
+      contains: "powershell"
+    - field: cmdline
+      contains: "-windowstyle hidden"
+  # routine, vendor-run
+  unless:
+    # Lenovo Diagnostics collecting its own logs
+    - - field: parent
+        endswith: "\\drivers\\lenovo\\udc\\service\\udclientservice.exe"
+      - field: cmdline
+        contains: "\\programdata\\lenovo\\udc\\"
+
+- id: known-credential-tool
+  technique: T1003
+  description: "A known credential-dumping tool name was seen"
+  severity: high
+  type: process
+  conditions:
+    - field: image
+      contains: "mimikatz"
+
+- id: suspicious-admin-tool-combo
+  technique: T1569.002
+  description: "PsExec-style remote execution tool launched"
+  severity: medium
+  type: process
+  conditions:
+    - field: image
+      contains: "psexec"
+
+- id: process-from-temp
+  technique: T1204.002
+  description: "A program ran from a Temp folder (common for malware drops)"
+  severity: medium
+  type: process
+  conditions:
+    - field: image
+      contains: "\\appdata\\local\\temp\\"
+  # routine updaters that run from Temp; each group must match completely
+  unless:
+    # Windows Disk Cleanup
+    - - field: image
+        endswith: "\\dismhost.exe"
+      - field: parent
+        equals: "c:\\windows\\system32\\cleanmgr.exe"
+    # Opera GX updating itself
+    - - field: image
+        contains: "\\appdata\\local\\temp\\.opera\\"
+      - field: parent
+        contains: ["\\appdata\\local\\programs\\opera gx\\", "\\appdata\\local\\temp\\.opera\\"]
+    # Google Chrome updating itself (GoogleUpdater unpacks and runs its installer from Temp)
+    - - field: image
+        contains: "\\appdata\\local\\temp\\googleupdater_"
+      - field: parent
+        contains: ["\\appdata\\local\\google\\googleupdater\\", "\\appdata\\local\\temp\\googleupdater_"]
+    # Microsoft Edge updating itself
+    - - field: image
+        contains: "\\appdata\\local\\temp\\"
+      - field: image
+        endswith: "\\microsoftedgeupdate.exe"
+      - field: parent
+        contains: "\\appdata\\local\\microsoft\\edgeupdate\\install\\"
+      - field: parent
+        contains: "\\microsoftedgeupdatesetup"
+
+- id: logon-failure
+  technique: T1110
+  description: "A logon attempt failed"
+  severity: low
+  type: logon
+  conditions:
+    - field: outcome
+      equals: "failure"
+
+- id: new-local-user
+  technique: T1136.001
+  description: "A new local user account was created"
+  severity: medium
+  type: new_user
+  conditions: []
+
+- id: admin-group-change
+  technique: T1098
+  description: "A user was added to a local admin/security group"
+  severity: high
+  type: group_change
+  conditions: []
+
+- id: scheduled-task-created
+  technique: T1053.005
+  description: "A new scheduled task was created (common persistence technique)"
+  severity: medium
+  type: scheduled_task
+  conditions: []
+
+- id: new-service-installed
+  technique: T1543.003
+  description: "A new Windows service was installed (common persistence technique)"
+  severity: medium
+  type: service_install
+  conditions: []
+
+- id: event-log-cleared
+  technique: T1070.001
+  description: "The Windows Security log was cleared"
+  severity: high
+  type: log_cleared
+  conditions: []
+
+- id: account-lockout
+  technique: T1110
+  description: "A user account was locked out"
+  severity: medium
+  type: account_lockout
+  conditions: []
+
+- id: posh-mimikatz
+  technique: T1003
+  description: "PowerShell script mentions Invoke-Mimikatz"
+  severity: high
+  type: posh
+  conditions:
+    - field: script
+      contains: "invoke-mimikatz"
+
+- id: defender-realtime-off
+  technique: T1562.001
+  description: "PowerShell tried to turn off Defender real-time protection"
+  severity: high
+  type: posh
+  conditions:
+    - field: script
+      contains: "disablerealtimemonitoring $true"
+
+- id: defender-exclusion
+  technique: T1562.001
+  description: "PowerShell added a Defender exclusion"
+  severity: medium
+  type: posh
+  conditions:
+    - field: script
+      contains: "add-mppreference -exclusion"
+
+- id: shadow-copy-delete
+  technique: T1490
+  description: "Backup shadow copies were deleted (common before ransomware)"
+  severity: high
+  type: process
+  conditions:
+    - field: image
+      contains: "vssadmin"
+    - field: cmdline
+      contains: "delete shadows"
+
+- id: brute-force-logon
+  technique: T1110.001
+  description: "5 or more failed logons in 10 minutes"
+  severity: high
+  type: logon
+  count: 5
+  minutes: 10
+  group_by: [user, src_ip]
+  conditions:
+    - field: outcome
+      equals: failure
+
+- id: brute-force-success
+  technique: T1110.001
+  description: "A logon SUCCEEDED after 5 or more failures"
+  severity: high
+  type: logon
+  minutes: 10
+  group_by: [user, src_ip]
+  conditions:
+    - field: outcome
+      equals: success
+  after:
+    type: logon
+    count: 5
+    conditions:
+      - field: outcome
+        equals: failure
+
+- id: new-user-then-admin
+  technique: T1136.001
+  description: "A new account was followed by an admin group change"
+  severity: high
+  type: group_change
+  minutes: 60
+  conditions: []
+  after:
+    type: new_user
+    conditions: []
+
+- id: autostart-file-changed
+  technique: T1547.001
+  description: "A file in a Windows start-up folder was added or changed"
+  severity: medium
+  type: file_change
+  conditions:
+    - field: path
+      contains: "\\start menu\\programs\\startup\\"
+
+- id: hosts-file-changed
+  technique: T1565.001
+  description: "The Windows hosts file was changed"
+  severity: high
+  type: file_change
+  conditions:
+    - field: path
+      endswith: "\\drivers\\etc\\hosts"
+
+- id: agent-tampered
+  technique: T1562.001
+  description: "Someone changed, switched off or tried to remove the LogDrift agent on this PC"
+  severity: high
+  type: agent_tamper
+  conditions: []
