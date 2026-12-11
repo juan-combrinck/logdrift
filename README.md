@@ -15,6 +15,78 @@ deployment (addresses, names, keys, certificates, data) has been removed or repl
 - **Responds**: run a command, isolate or un-isolate a host, watch or take control of the screen, send a file.
   Every one of these needs a **signed approval from a physical key stick**.
 
+![Overview](docs/screenshots/overview.png)
+
+> **About the screenshots.** None of them come from the real deployment. They show this exact code running
+> locally, fed with a made-up office ("Acme Logistics": five PCs, five users and five simulated attacks) by
+> [`demo/seed_demo.py`](demo/seed_demo.py). Every incident in them was raised by the real detection rules in
+> [`collector/rules/basic.yaml`](collector/rules/basic.yaml), not drawn by hand.
+
+## Detections in action
+
+Five attack scenarios, each written as the raw Windows events an agent would send. The collector turned them into
+15 incidents with no tuning:
+
+| Scenario (PC) | What the agent saw | Rules that fired | ATT&CK |
+|---|---|---|---|
+| **Phishing attachment** (Front desk) | Outlook → Word opens `Invoice_88213.docm` → `powershell -W Hidden -EncodedCommand …` → `DownloadString(...)` → `svchost32.exe` runs from `%TEMP%` → scheduled task created | encoded command, download cradle, program from Temp, new scheduled task | T1027, T1105, T1204.002, T1053.005 |
+| **Password guessing** (Accounts) | 9 network logon failures for `administrator` from `10.0.0.66`, then a success from the same address | logon failure, *5+ failures in 10 min* (counting rule), *success after failures* (sequence rule) | T1110, T1110.001 |
+| **Backdoor account** (Manager) | new user `svc-backup` → added to Administrators a minute later → Defender exclusion added | new user, admin-group change, *new user then admin* (sequence), Defender exclusion | T1136.001, T1098, T1562.001 |
+| **Ransomware precursors** (Warehouse) | Defender real-time protection switched off → `vssadmin delete shadows /all /quiet` → Security log cleared | Defender off, shadow copies deleted, log cleared | T1562.001, T1490, T1070.001 |
+| **Start-up persistence** (Boardroom) | `helper.lnk` dropped into the user's Startup folder (file-integrity monitoring) | start-up folder changed | T1547.001 |
+
+**An incident explains itself.** The ticket ties the alert to the PC, the user, the parent chain and the
+websites those programs looked up, so the first look answers "what happened?" without a log search:
+
+![Incident: phishing chain](docs/screenshots/incident-phishing.png)
+
+**Process tree on the PC** (EDR view): the malicious branch is highlighted inside the normal activity around it.
+
+![Process tree](docs/screenshots/process-tree.png)
+
+**Counting and sequence rules** catch a brute force that *worked*, which a single-event rule can't express:
+
+![Incident: brute force then success](docs/screenshots/incident-bruteforce.png)
+
+<details>
+<summary>More screenshots: logs, entities, rules, Console</summary>
+
+**Logs** filtered to suspicious events only (everything that is part of an incident), with identical events grouped:
+
+![Logs](docs/screenshots/logs.png)
+
+**Entities:** every PC with a risk score, plus other devices seen on the network (named from printer drivers
+and network-card makers):
+
+![Entities](docs/screenshots/entities.png)
+
+**Analytics:** the rules as readable conditions, a rule builder with "test on the last 7 days", exceptions and a
+Sigma import:
+
+![Rules](docs/screenshots/analytics.png)
+
+**LogDrift Console**, the native approval window (built-in look-only demo with made-up data: no keys, no network).
+It shows a request after the key stick was used and pulled out again:
+
+![Console](docs/screenshots/console.png)
+
+</details>
+
+## Key insights from running it for real
+
+- **Most of the work is noise, not detection.** In the first 7-day review, about 180 incidents boiled down to a
+  few real patterns: vendor updaters running from Temp, Windows' own PowerShell wrappers, PCs going quiet at
+  night, and the admin's own approved actions. Fixing those (exact parent/child exceptions, events instead of
+  tickets for routine things) mattered more than adding rules.
+- **Exceptions must be narrow.** Every allow-list entry matches *both* the child and its exact parent path, so
+  `GoogleUpdater` running from Temp is ignored, but a lookalike started by Word is not.
+- **Sequence beats volume.** "5 failed logons" is noise on a real network (mistyped passwords). "A success
+  *after* 5 failures from the same address" is what's worth waking up for.
+- **The response path is the biggest risk in an EDR.** That's why the server can only carry signed commands and
+  never create them, and why every response action needs the key stick (details below).
+- **SQLite goes a long way.** About a million events on a small server: the slow part was one query shape, not the
+  database (see *Performance note*).
+
 ## Architecture
 
 ```
